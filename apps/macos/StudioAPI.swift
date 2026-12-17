@@ -16,12 +16,21 @@ enum JobStatus: String, Codable {
     var active: Bool { self != .completed && self != .failed }
 }
 
+struct VideoMetrics: Decodable {
+    let gpu: String?
+    let width, height, steps: Int?
+    let peak_cuda_bytes, peak_cuda_reserved_bytes, process_peak_rss_bytes: Int?
+    let load_seconds: Double?
+}
+
 struct Job: Decodable, Identifiable {
+    let videoMetrics: VideoMetrics?
     let id: UUID
     let prompt, seed, createdAt: String
     let status: JobStatus
     let error: String?
     let quality: String?
+    let resolution: String?
     let swapStrength: Double?
     let numFrames: Int?
     let inferenceDurationMs: Int?
@@ -35,6 +44,7 @@ struct GenerationDraft: Encodable, Equatable {
     var numFrames: Int?
     var sourceVideoBase64: String?
     var quality: String?
+    var resolution: String?
     var swapStrength: Double?
 }
 
@@ -115,6 +125,7 @@ struct StudioAPI: Sendable {
     struct VideoConfig: Decodable {
         let enabled: Bool
         let turbo: Bool?
+        let resolution: Bool?
     }
     func videoConfig() async throws -> VideoConfig {
         try await JSONDecoder().decode(VideoConfig.self, from: request("api/videos/config"))
@@ -129,16 +140,25 @@ struct StudioAPI: Sendable {
               url.host?.hasSuffix(".r2.cloudflarestorage.com") == true else { throw StudioError("Invalid media URL.") }
         return url
     }
-    func download(_ job: Job, kind: Workspace, to destination: URL) async throws {
+    func download(_ job: Job, kind: Workspace, to destination: URL, exportHeight: Int? = nil) async throws {
         let url = try await link(job, kind: kind, download: true)
         let (temp, response) = try await session.download(from: url)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
         else { throw StudioError("Download failed. Try again for a fresh link.") }
         let files = FileManager.default
+        let converted = files.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        defer {
+            try? files.removeItem(at: temp)
+            if exportHeight != nil { try? files.removeItem(at: converted) }
+        }
+        if let exportHeight {
+            try await VideoExport.upscale(temp, to: converted, height: exportHeight)
+        }
+        let result = exportHeight == nil ? temp : converted
         if files.fileExists(atPath: destination.path) {
-            _ = try files.replaceItemAt(destination, withItemAt: temp)
+            _ = try files.replaceItemAt(destination, withItemAt: result)
         } else {
-            try files.moveItem(at: temp, to: destination)
+            try files.moveItem(at: result, to: destination)
         }
     }
 }

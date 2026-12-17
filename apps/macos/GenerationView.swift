@@ -7,6 +7,9 @@ final class MediaLibrary: ObservableObject {
     @Published var prompt = ""
     @Published var seed = ""
     @Published var numFrames = 124
+    @Published var resolution = "auto"
+    @Published var resolutionEnabled = false
+    @Published private(set) var saving = false
     @Published var quality = "standard"
     @Published var turboEnabled = false
     @Published var swap = false
@@ -42,6 +45,7 @@ final class MediaLibrary: ObservableObject {
                 let config = try await api.videoConfig()
                 videoEnabled = config.enabled
                 turboEnabled = config.turbo == true
+                resolutionEnabled = config.resolution == true
             }
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
@@ -57,11 +61,12 @@ final class MediaLibrary: ObservableObject {
         let swapping = kind == .video && swap
         let reference = swapping ? character : frame
         let draft = GenerationDraft(prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    seed: kind == .image && !seed.isEmpty ? seed : nil,
+                                    seed: !seed.isEmpty ? seed : nil,
                                     imageBase64: kind == .video ? reference?.base64 : nil,
                                     numFrames: kind == .video && numFrames != 124 ? numFrames : nil,
                                     sourceVideoBase64: swapping ? sourceVideo?.base64 : nil,
                                     quality: kind == .video && quality != "standard" ? quality : nil,
+                                    resolution: kind == .video && resolution != "auto" ? resolution : nil,
                                     swapStrength: swapping ? strength : nil)
         submitting = true
         error = nil
@@ -89,9 +94,10 @@ final class MediaLibrary: ObservableObject {
     }
     func valid(_ kind: Workspace) -> Bool {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !validSeed || (kind == .video && resolution != "auto" && !resolutionEnabled) { return false }
         if kind == .video && quality == "turbo" && !turboEnabled { return false }
         if kind == .video && swap && (sourceVideo == nil || character == nil) { return false }
-        return !text.isEmpty && text.unicodeScalars.count <= 4000 && (kind == .video ? videoEnabled : validSeed)
+        return !text.isEmpty && text.unicodeScalars.count <= 4000 && (kind != .video || videoEnabled)
     }
 
     func remove(_ job: Job, _ api: StudioAPI) async {
@@ -103,13 +109,17 @@ final class MediaLibrary: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
-    func save(_ job: Job, kind: Workspace, api: StudioAPI) async {
+    func save(_ job: Job, kind: Workspace, api: StudioAPI, exportHeight: Int? = nil) async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        let suffix = exportHeight.map { "-\($0)p" } ?? ""
         let panel = NSSavePanel()
         panel.allowedContentTypes = kind == .video ? [.mpeg4Movie] : [.png]
         panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-        panel.nameFieldStringValue = "\(job.id.uuidString.lowercased()).\(kind == .video ? "mp4" : "png")"
+        panel.nameFieldStringValue = "\(job.id.uuidString.lowercased())\(suffix).\(kind == .video ? "mp4" : "png")"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try await api.download(job, kind: kind, to: url) }
+        do { try await api.download(job, kind: kind, to: url, exportHeight: exportHeight) }
         catch { self.error = error.localizedDescription }
     }
 }
@@ -305,11 +315,23 @@ struct GenerationView: View {
                     Text("Draft · 20 steps").tag("draft")
                     Text("Turbo · 8 steps").tag("turbo").disabled(!library.turboEnabled)
                 }
+                Picker("Resolution", selection: $library.resolution) {
+                    Text("Automatic").tag("auto")
+                    Text("480p").tag("480p")
+                    Text("540p").tag("540p")
+                    Text("720p").tag("720p")
+                    Text("Native · 768p").tag("native")
+                }.disabled(!library.resolutionEnabled)
+                if !library.resolutionEnabled {
+                    Text("Custom sizes require the updated video worker.").font(.caption).foregroundStyle(.secondary)
+                }
                 Picker("Duration", selection: $library.numFrames) {
                     ForEach([124, 192, 243, 294, 345], id: \.self) { frames in
                         Text("\((Double(frames) / 24).formatted(.number.rounded(rule: .toNearestOrAwayFromZero).precision(.fractionLength(0...1)))) seconds").tag(frames)
                     }
                 }
+                TextField("Seed (optional)", text: $library.seed)
+                if !library.validSeed { Text("Use a whole number from 0 through \(Int64.max.description).").foregroundStyle(Color.studioWarning) }
                 Text(library.swap ? "Character Swap V1.5 · New audio" : "24 fps · Stereo MP4").font(.caption).foregroundStyle(.secondary)
                 if !library.videoEnabled && !library.loading { Text("Enable video with QWEN_API_ENABLE_VIDEO=1 and restart Studio.").font(.caption) }
             }
@@ -328,10 +350,34 @@ struct GenerationView: View {
                 } else {
                     Text(job.error ?? job.status.rawValue.capitalized).frame(maxWidth: .infinity, minHeight: 120)
                 }
-                if let quality = job.quality { Text(quality.capitalized).font(.caption) }
+                if let quality = job.quality { Text([quality.capitalized, job.resolution].compactMap { $0 }.joined(separator: " · ")).font(.caption) }
                 if job.swapStrength != nil { Text("Character Swap V1.5").font(.caption) }
                 Text(job.prompt).lineLimit(3).textSelection(.enabled)
                 if let ms = job.inferenceDurationMs { Text("\(ms / 1000)s inference").font(.caption) }
+                if let metrics = job.videoMetrics, let gpu = metrics.gpu {
+                    DisclosureGroup("Generation details") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(gpu)
+                            if let width = metrics.width, let height = metrics.height {
+                                Text("\(width) × \(height) px")
+                            }
+                            if let steps = metrics.steps { Text("\(steps) steps") }
+                            Text("Seed \(job.seed)").textSelection(.enabled)
+                            if let load = metrics.load_seconds {
+                                Text("Worker load \(load, specifier: "%.1f")s")
+                            }
+                            if let bytes = metrics.peak_cuda_bytes {
+                                Text("Peak GPU allocation \(Double(bytes) / 1073741824, specifier: "%.1f") GiB")
+                            }
+                            if let bytes = metrics.peak_cuda_reserved_bytes {
+                                Text("Peak GPU reservation \(Double(bytes) / 1073741824, specifier: "%.1f") GiB")
+                            }
+                            if let bytes = metrics.process_peak_rss_bytes {
+                                Text("Worker peak RAM \(Double(bytes) / 1073741824, specifier: "%.1f") GiB")
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.font(.caption)
+                }
                 ViewThatFits {
                     HStack { actions(job) }
                     VStack(alignment: .leading) { actions(job) }
@@ -351,6 +397,7 @@ struct GenerationView: View {
         Button(job.status == .failed ? "Retry settings" : "Reuse settings") {
             if kind == .video {
                 library.numFrames = job.numFrames ?? 124
+                library.resolution = job.resolution ?? "auto"
                 library.quality = job.quality ?? "standard"
                 library.swap = job.swapStrength != nil
                 library.strength = job.swapStrength ?? 1
@@ -360,7 +407,18 @@ struct GenerationView: View {
             library.prompt = job.prompt; library.seed = job.seed; library.frame = nil
         }
         if job.status == .completed {
-            Button("Download") { Task { await library.save(job, kind: kind, api: api) } }
+            if kind == .video {
+                Menu(library.saving ? "Saving…" : "Download") {
+                    Button("Original MP4") { Task { await library.save(job, kind: kind, api: api) } }
+                    ForEach([720, 1080], id: \.self) { height in
+                        Button("Export \(height)p on Mac") {
+                            Task { await library.save(job, kind: kind, api: api, exportHeight: height) }
+                        }
+                    }
+                }.disabled(library.saving)
+            } else {
+                Button("Download") { Task { await library.save(job, kind: kind, api: api) } }
+            }
         }
         if !job.status.active { Button("Delete", role: .destructive) { confirmDelete = job } }
     }

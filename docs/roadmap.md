@@ -103,4 +103,15 @@ INT8 weight-only loading via TorchAO is documented for the H3 transformer and te
 
 ### 2026-12-17 — Video acceleration and billing
 
-Both pinned LightX2V adapters passed checksum verification in the video cache. The H200 worker was deployed and Turbo enabled locally for generation and Character Swap. Removed local spending limits and estimate tracking because canceled jobs could count as full generations. Migration 0007 removes the old limit and estimates while retaining job history. Check Modal usage between approved GPU tests. Turbo GPU compatibility, quality and actual charges still need a separately approved run.
+Both pinned LightX2V adapters passed checksum verification in the video cache. The H200 worker was deployed and Turbo enabled locally for generation and Character Swap. Removed local spending limits and estimate tracking because canceled jobs could count as full generations. Migration 0007 removes the old limit and estimates while retaining job history. Check Modal usage between approved GPU tests. Turbo subsequently ran, but the user preferred Standard for character fidelity.
+
+### 2026-12-17 — Lower-resolution Turbo Character Swap
+
+Local worker changes enable the Qwen3VL video pixel cap for swaps and reduce both video canvases for Turbo swaps. Checked landscape, portrait, square and wide dimensions with the pinned Diffusers canvas resolver. The 16:9 case uses about 49% fewer pixels per frame. Deployed the H200 worker and verified that Modal reported zero active tasks. No GPU test was submitted. Identity fidelity, runtime and actual cost remain unverified. Start with one short clip and check actual usage before considering longer tests.
+
+
+### Independent video resolution and local HD export
+
+Added per-job presets and optional video seeds in the Mac and browser clients. Studio for Mac can export existing clips locally at 720p or 1080p. Verified synthetic landscape, portrait and square clips with H.264 and AAC. The new worker records performance measurements. H200 remains the default. Custom resolution deployment and paid comparisons are pending.
+
+For the next approved comparison, use the same synthetic source clip, reference, prompt, seed 42, strength 1.0, 124 frames, Standard, and 540p. Start with H200. Check identity and motion before spending credits on B200. Record actual Modal usage for each isolated run, worker load time, inference seconds, peak GPU and host memory and whether the container was cold. Use the same worker revision and memory request for both. Compare the original MP4s before local export. A separate B200 deployment uses the existing `H3_GPU_TYPE=B200` override. Restore H200 after the experiment unless a change is approved. A short benchmark cannot predict long-clip cost by simple multiplication.

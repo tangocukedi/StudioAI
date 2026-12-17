@@ -13,7 +13,7 @@ from pydantic import (
 
 from apps.api.attachments import ENCODED_IMAGE_LIMIT
 from inference.smoke import CFG, HEIGHT, STEPS, WIDTH
-from inference.video_model import DEFAULT_FRAMES, VideoFrames
+from inference.video_model import DEFAULT_FRAMES, VideoFrames, VideoResolution
 
 JobStatus = Literal["SUBMITTING", "PENDING", "COMPLETED", "FAILED", "UNKNOWN"]
 
@@ -21,7 +21,20 @@ JobStatus = Literal["SUBMITTING", "PENDING", "COMPLETED", "FAILED", "UNKNOWN"]
 MediaKind = Literal["image", "video"]
 
 
-class GenerationRequest(BaseModel):
+class SeededRequest(BaseModel):
+    @field_validator(
+        "seed", check_fields=False, mode="before", json_schema_input_type=int | str | None
+    )
+    @classmethod
+    def parse_decimal_seed(cls, value: object) -> object:
+        if isinstance(value, str):
+            if not (1 <= len(value) <= 19 and value.isascii() and value.isdecimal()):
+                raise ValueError("Seed must be a decimal integer between 0 and 2^63 - 1.")
+            return int(value)
+        return value
+
+
+class GenerationRequest(SeededRequest):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
@@ -32,15 +45,6 @@ class GenerationRequest(BaseModel):
     seed: int | None = Field(default=None, ge=0, lt=2**63)
     guidanceScale: float = CFG
 
-    @field_validator("seed", mode="before", json_schema_input_type=int | str | None)
-    @classmethod
-    def parse_decimal_seed(cls, value: object) -> object:
-        if isinstance(value, str):
-            if not (1 <= len(value) <= 19 and value.isascii() and value.isdecimal()):
-                raise ValueError("Seed must be a decimal integer between 0 and 2^63 - 1.")
-            return int(value)
-        return value
-
     @model_validator(mode="after")
     def check_baseline(self) -> Self:
         if (self.width, self.height, self.steps, self.guidanceScale) != (WIDTH, HEIGHT, STEPS, CFG):
@@ -48,7 +52,7 @@ class GenerationRequest(BaseModel):
         return self
 
 
-class VideoRequest(BaseModel):
+class VideoRequest(SeededRequest):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
@@ -56,6 +60,8 @@ class VideoRequest(BaseModel):
         Annotated[str, StringConstraints(min_length=1, max_length=ENCODED_IMAGE_LIMIT)] | None
     ) = None
 
+    resolution: VideoResolution = "auto"
+    seed: int | None = Field(default=None, ge=0, lt=2**63)
     quality: Literal["standard", "draft", "turbo"] = "standard"
     numFrames: VideoFrames = DEFAULT_FRAMES
     sourceVideoBase64: str | None = Field(default=None, min_length=1, max_length=33554432)
@@ -87,6 +93,21 @@ class MediaCompletion(BaseModel):
         return self
 
 
+class VideoMetrics(BaseModel):
+    gpu: str | None = None
+    width: int | None = None
+    height: int | None = None
+    steps: int | None = None
+    peak_cuda_bytes: int | None = None
+    peak_cuda_reserved_bytes: int | None = None
+    process_peak_rss_bytes: int | None = None
+    load_seconds: float | None = None
+
+
+class VideoCompletion(MediaCompletion, VideoMetrics):
+    pass
+
+
 class Completion(MediaCompletion):
     base_revision: str
     variant: str
@@ -107,6 +128,8 @@ class JobView(BaseModel):
     updatedAt: datetime
     completedAt: datetime | None
     objectKey: str | None
+    videoMetrics: VideoMetrics | None = None
+    resolution: str | None
     quality: str | None
     swapStrength: float | None
     numFrames: int | None

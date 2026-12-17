@@ -35,6 +35,7 @@ class JobRunner(Protocol):
         num_frames: int | None = None,
         *,
         quality: str = "standard",
+        resolution: str = "auto",
         source: bytes | None = None,
         strength: float | None = None,
     ) -> str: ...
@@ -60,6 +61,7 @@ class ModalRunner:
         num_frames: int | None = None,
         *,
         quality: str = "standard",
+        resolution: str = "auto",
         source: bytes | None = None,
         strength: float | None = None,
     ) -> str:
@@ -75,7 +77,9 @@ class ModalRunner:
             )
             secret = modal.Secret.from_name(secret_name, required_keys=list(R2_ENV))
             configured = worker.with_options(secrets=[secret])
-            if self.kind == "video" and (source is not None or quality != "standard"):
+            if self.kind == "video" and (
+                source is not None or quality != "standard" or resolution != "auto"
+            ):
                 instance = configured(character_swap=source is not None, turbo=quality == "turbo")
                 return str(
                     instance.generate_to_r2.spawn(
@@ -87,6 +91,7 @@ class ModalRunner:
                         source,
                         strength if strength is not None else 1.0,
                         quality,
+                        **({"resolution": resolution} if resolution != "auto" else {}),
                     ).object_id
                 )
             method = configured().generate_to_r2

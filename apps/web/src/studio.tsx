@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import {
   deleteJob, mediaUrl, isActive, listJobs, PAGE_SIZE, readJobStatus, submitJob,
-  type Draft, type Job, type Status, type MediaKind, type VideoDraft, type VideoQuality,
+  type Draft, type Job, type Status, type MediaKind, type VideoDraft, type VideoQuality, type VideoResolution,
 } from "./api";
 import { submissionTicket, validSeed } from "./submission";
 import { VideoForm } from "./video-form";
@@ -199,6 +199,7 @@ function GenerationWorkspace({ kind, hidden }: { kind: MediaKind; hidden: boolea
   const historyKey = ["jobs", kind] as const;
   const video = kind === "video";
   const [draft, setDraft] = useState<Draft>({ prompt: "", seed: "" });
+  const [resolution, setResolution] = useState<VideoResolution>("auto");
   const [quality, setQuality] = useState<VideoQuality>("standard");
   const [numFrames, setNumFrames] = useState(124);
   const [selection, select] = useState<string | null>(null);
@@ -256,6 +257,7 @@ function GenerationWorkspace({ kind, hidden }: { kind: MediaKind; hidden: boolea
   function reuse(job: Job) {
     if (video) {
       setNumFrames(job.numFrames ?? 124);
+      setResolution(job.resolution ?? "auto");
       setQuality(job.quality ?? "standard");
     }
     setDraft({ prompt: job.prompt, seed: job.seed });
@@ -271,7 +273,9 @@ function GenerationWorkspace({ kind, hidden }: { kind: MediaKind; hidden: boolea
   return (
       <div id={video ? "video-workspace" : "create-workspace"} hidden={hidden}>
         <div className="workspace">
-          {video ? <VideoForm quality={quality} setQuality={setQuality} numFrames={numFrames} setNumFrames={setNumFrames} promptRef={promptRef} prompt={draft.prompt} setPrompt={(prompt) => setDraft({ ...draft, prompt })}
+          {video ? <VideoForm resolution={resolution} setResolution={setResolution}
+            seed={draft.seed} setSeed={(seed) => setDraft({ ...draft, seed })}
+            quality={quality} setQuality={setQuality} numFrames={numFrames} setNumFrames={setNumFrames} promptRef={promptRef} prompt={draft.prompt} setPrompt={(prompt) => setDraft({ ...draft, prompt })}
             submit={(input) => submitted.mutate(input)} pending={submitted.isPending} error={submitted.error?.message} />
             : <form className="control-panel" onSubmit={generate}>
             <h2 className="control-heading">Create an image</h2>

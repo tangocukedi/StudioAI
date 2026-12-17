@@ -49,6 +49,7 @@ def create_app(
     chat_enabled: bool = False,
     video_enabled: bool = False,
     turbo_enabled: bool = False,
+    resolution_enabled: bool = False,
     video_runner: JobRunner | None = None,
     videos: Images | None = None,
     active_limit: int = 4,
@@ -71,7 +72,7 @@ def create_app(
                 lambda: (
                     inspect(engine).has_table(Job.__tablename__)
                     and any(
-                        col["name"] == "quality"
+                        col["name"] == "resolution"
                         for col in inspect(engine).get_columns(Job.__tablename__)
                     )
                 )
@@ -160,6 +161,14 @@ def create_app(
         require_cloud("video" if video else "image")
         if isinstance(payload, VideoRequest) and payload.quality == "turbo" and not turbo_enabled:
             raise HTTPException(503, "Turbo adapters are not enabled.")
+        if (
+            isinstance(payload, VideoRequest)
+            and payload.resolution != "auto"
+            and not resolution_enabled
+        ):
+            raise HTTPException(
+                409, "Deploy the resolution-aware video worker before choosing a size."
+            )
         selected_service = video_service if video else service
         try:
             job = selected_service.submit(payload, key)
@@ -182,7 +191,7 @@ def create_app(
 
     @app.get("/api/videos/config")
     def video_config() -> dict[str, bool]:
-        return {"enabled": video_enabled, "turbo": turbo_enabled}
+        return {"enabled": video_enabled, "turbo": turbo_enabled, "resolution": resolution_enabled}
 
     @app.post("/api/videos", status_code=202, max_body_size=40 * 1024 * 1024)
     def submit_video(
@@ -268,6 +277,7 @@ app = create_app(
     ModalRunner(),
     R2Images(),
     cloud_enabled=os.getenv("QWEN_API_ENABLE_CLOUD") == "1",
+    resolution_enabled=os.getenv("QWEN_API_ENABLE_VIDEO_RESOLUTION") == "1",
     turbo_enabled=os.getenv("QWEN_API_ENABLE_TURBO") == "1",
     video_enabled=os.getenv("QWEN_API_ENABLE_VIDEO") == "1",
     chat_enabled=os.getenv("QWEN_API_ENABLE_CHAT") == "1",

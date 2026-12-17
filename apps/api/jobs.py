@@ -16,6 +16,8 @@ from apps.api.schemas import (
     JobStatus,
     JobView,
     MediaCompletion,
+    VideoCompletion,
+    VideoMetrics,
     VideoRequest,
 )
 from inference.r2 import image_key, video_key
@@ -51,6 +53,10 @@ def job_view(job: Job) -> JobView:
         completedAt=completion.completed_at if completion else None,
         objectKey=job.object_key,
         numFrames=job.num_frames,
+        videoMetrics=VideoMetrics.model_validate(job.completion)
+        if job.kind == "video" and job.completion
+        else None,
+        resolution=job.resolution,
         quality=job.quality,
         swapStrength=job.swap_strength,
         inferenceDurationMs=round(completion.inference_seconds * 1000) if completion else None,
@@ -77,6 +83,10 @@ class JobService:
         omitted = {"numFrames"} if frames == DEFAULT_FRAMES else set()
         source = None
         if isinstance(request, VideoRequest):
+            if request.resolution == "auto":
+                omitted.add("resolution")
+            if request.seed is None:
+                omitted.add("seed")
             if request.quality == "standard":
                 omitted.add("quality")
             if request.sourceVideoBase64 is None:
@@ -90,17 +100,14 @@ class JobService:
             if isinstance(request, VideoRequest) and request.imageBase64 is not None
             else None
         )
-        seed = (
-            request.seed
-            if isinstance(request, GenerationRequest) and request.seed is not None
-            else secrets.randbits(63)
-        )
+        seed = request.seed if request.seed is not None else secrets.randbits(63)
         job, created = self.jobs.reserve(
             Job(
                 id=str(job_id),
                 idempotency_key=key,
                 request_hash=fingerprint,
                 num_frames=frames,
+                resolution=request.resolution if isinstance(request, VideoRequest) else None,
                 quality=request.quality if isinstance(request, VideoRequest) else None,
                 swap_strength=request.swapStrength if isinstance(request, VideoRequest) else None,
                 kind="video" if video else "image",
@@ -124,13 +131,16 @@ class JobService:
         if not created:
             return job
         try:
-            if source is not None or job.quality in ("draft", "turbo"):
+            if video and (
+                source is not None or job.quality != "standard" or job.resolution != "auto"
+            ):
                 call_id = self.runner.submit(
                     job_id,
                     job.prompt,
                     job.seed,
                     frame,
                     frames,
+                    resolution=job.resolution or "auto",
                     quality=job.quality or "standard",
                     source=source,
                     strength=job.swap_strength,
@@ -212,7 +222,7 @@ class JobService:
         try:
             record: MediaCompletion
             if job.kind == "video":
-                record = MediaCompletion.model_validate(data)
+                record = VideoCompletion.model_validate(data)
                 expected_key = video_key(UUID(job.id))
                 matches = record.model == VIDEO_MODEL_ID
             else:

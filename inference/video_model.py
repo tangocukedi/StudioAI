@@ -17,6 +17,14 @@ VideoFrames = Literal[124, 192, 243, 294, 345]
 FRAME_OPTIONS = get_args(VideoFrames)
 DEFAULT_FRAMES: VideoFrames = 124
 FPS = 24
+VideoResolution = Literal["auto", "480p", "540p", "720p", "native"]
+# Short-edge target and area limit before H3 snaps both axes to its latent grid.
+CANVASES = {
+    "480p": (480, 480 * 864),
+    "540p": (544, 544 * 960),
+    "720p": (720, 720 * 1280),
+    "native": (768, 768 * 1344),
+}
 
 SWAP_REPO = "akatz-ai/MiniMax-H3-Character-Swap-LoRA"
 SWAP_REVISION = "96ea3407b230b6f7df71c58c70e31df96bd7e533"

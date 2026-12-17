@@ -23,7 +23,7 @@ const job: Job = {
 const link = "https://example.r2.cloudflarestorage.com/bucket/image.png?X-Amz-Signature=fixture";
 
 function mount(mock: (path: string, init?: RequestInit) => Response) {
-  const fetchMock = vi.fn(async (path: string, init?: RequestInit) => path === "/api/videos/config" ? Response.json({ enabled: true }) : mock(path, init));
+  const fetchMock = vi.fn(async (path: string, init?: RequestInit) => path === "/api/videos/config" ? Response.json({ enabled: true, resolution: true }) : mock(path, init));
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("crypto", webcrypto);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
@@ -61,6 +61,8 @@ describe("generation studio", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Generate video" })).toHaveProperty("disabled", false));
     expect(screen.getByRole("option", { name: /Turbo/ })).toHaveProperty("disabled", true);
     if (withFrame) {
+      fireEvent.change(screen.getByLabelText("Resolution"), { target: { value: "540p" } });
+      fireEvent.change(screen.getByLabelText("Seed (optional)"), { target: { value: job.seed } });
       fireEvent.change(screen.getByLabelText("Duration"), { target: { value: "345" } });
       fireEvent.change(screen.getByLabelText("Quality"), { target: { value: "draft" } });
     }
@@ -70,7 +72,7 @@ describe("generation studio", () => {
     expect(player.getAttribute("src")).toBe(link);
     expect(player.hasAttribute("controls")).toBe(true);
     const post = fetchMock.mock.calls.find(([path]) => path === "/api/videos")?.[1];
-    expect(JSON.parse(String(post?.body))).toEqual({ prompt: job.prompt, imageBase64: withFrame ? "Zml4dHVyZQ==" : null, ...(withFrame ? { numFrames: 345, quality: "draft" } : {}) });
+    expect(JSON.parse(String(post?.body))).toEqual({ prompt: job.prompt, imageBase64: withFrame ? "Zml4dHVyZQ==" : null, ...(withFrame ? { numFrames: 345, quality: "draft", resolution: "540p", seed: job.seed } : {}) });
     expect(new Headers(post?.headers).get("Idempotency-Key")).toBeTruthy();
   });
 
@@ -166,7 +168,7 @@ describe("generation studio", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Image" }));
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: job.prompt } });
-    fireEvent.change(screen.getByLabelText("Seed", { exact: false }), { target: { value: job.seed } });
+    fireEvent.change(screen.getByRole("textbox", { name: /Seed/ }), { target: { value: job.seed } });
     fireEvent.click(screen.getByRole("button", { name: "Generate image" }));
     const preview = await screen.findByRole("img", { name: job.prompt });
     expect(preview.getAttribute("src")).toBe(link);
@@ -190,7 +192,7 @@ describe("generation studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Image" }));
     fireEvent.click(await screen.findByRole("button", { name: "Reuse settings" }));
     expect(screen.getByLabelText("Prompt")).toHaveProperty("value", job.prompt);
-    expect(screen.getByLabelText("Seed", { exact: false })).toHaveProperty("value", job.seed);
+    expect(screen.getByRole("textbox", { name: /Seed/ })).toHaveProperty("value", job.seed);
     fireEvent.click(screen.getByRole("button", { name: "Delete job" }));
     const dialog = screen.getByRole("alertdialog", { name: "Delete job?" });
     const cancel = within(dialog).getByRole("button", { name: "Keep job" });

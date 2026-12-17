@@ -6,9 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { readAttachment, videoConfig, type VideoDraft, type VideoQuality } from "./api";
+import { validSeed } from "./submission";
+import { resolutions, type VideoResolution, readAttachment, videoConfig, type VideoDraft, type VideoQuality } from "./api";
 
-export function VideoForm({ quality, setQuality, promptRef, prompt, setPrompt, numFrames, setNumFrames, submit, pending, error }: {
+export function VideoForm({ resolution, setResolution, seed, setSeed, quality, setQuality, promptRef, prompt, setPrompt, numFrames, setNumFrames, submit, pending, error }: {
+  resolution: VideoResolution;
+  setResolution: (resolution: VideoResolution) => void;
+  seed: string;
+  setSeed: (seed: string) => void;
   quality: VideoQuality;
   setQuality: (quality: VideoQuality) => void;
   numFrames: number;
@@ -28,7 +33,8 @@ export function VideoForm({ quality, setQuality, promptRef, prompt, setPrompt, n
     queryKey: ["video-config"], queryFn: ({ signal }) => videoConfig(signal),
   });
   const busy = pending || reading;
-  const enabled = config.data?.enabled && (quality !== "turbo" || config.data.turbo);
+  const enabled = config.data?.enabled && validSeed(seed) &&
+    (resolution === "auto" || config.data.resolution) && (quality !== "turbo" || config.data.turbo);
 
   function chooseFrame(file: File | null) {
     const invalid = file && (!["image/jpeg", "image/png", "image/webp"].includes(file.type)
@@ -43,6 +49,7 @@ export function VideoForm({ quality, setQuality, promptRef, prompt, setPrompt, n
     setReading(true);
     try {
       submit({ prompt: prompt.trim(), imageBase64: frame ? await readAttachment(frame) : null,
+        resolution: resolution === "auto" ? undefined : resolution, seed: seed || undefined,
         quality: quality === "standard" ? undefined : quality,
         numFrames: numFrames === 124 ? undefined : numFrames });
     } catch {
@@ -83,6 +90,15 @@ export function VideoForm({ quality, setQuality, promptRef, prompt, setPrompt, n
           <option value="draft">Draft · 20 steps</option>
           <option value="turbo" disabled={!config.data?.turbo}>Turbo · 8 steps</option>
         </select>
+      </dd></div><div><dt><label htmlFor="video-resolution">Resolution</label></dt><dd>
+        <select id="video-resolution" value={resolution} disabled={!config.data?.resolution} onChange={(event) => {
+          const size = resolutions.find((option) => option === event.target.value);
+          if (size) setResolution(size);
+        }}>
+          {resolutions.map((size) => <option key={size} value={size}>
+            {size === "auto" ? "Automatic" : size === "native" ? "Native · 768p" : size}
+          </option>)}
+        </select>
       </dd></div><div><dt><label htmlFor="video-duration">Duration</label></dt><dd>
         <select id="video-duration" value={numFrames} onChange={(event) => setNumFrames(Number(event.target.value))}>
           {[124, 192, 243, 294, 345].map((frames) => <option key={frames} value={frames}>
@@ -91,6 +107,12 @@ export function VideoForm({ quality, setQuality, promptRef, prompt, setPrompt, n
         </select>
       </dd></div>
         <div><dt>Frame rate</dt><dd>24 fps</dd></div><div><dt>Format</dt><dd>MP4 · Stereo</dd></div></dl>
+    </div>
+    <div>
+      <Label htmlFor="video-seed">Seed (optional)</Label>
+      <Input id="video-seed" inputMode="numeric" value={seed} onChange={(event) => setSeed(event.target.value)} />
+      {!validSeed(seed) ? <p className="field-error">Use a whole number from 0 to 9223372036854775807.</p> : null}
+      {config.data && !config.data.resolution ? <p className="attachment-help">Custom sizes require the updated video worker.</p> : null}
     </div>
     <div className="generate-action">
       <Button type="submit" variant="primary" disabled={!enabled || busy || Boolean(issue) || !prompt.trim()}>

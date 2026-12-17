@@ -22,6 +22,7 @@ class Job(Base):
     id: Mapped[str] = mapped_column(primary_key=True)
     idempotency_key: Mapped[str] = mapped_column(String(128), unique=True)
     kind: Mapped[MediaKind] = mapped_column(String(5), server_default="image")
+    resolution: Mapped[str | None]
     quality: Mapped[str | None]
     swap_strength: Mapped[float | None]
     num_frames: Mapped[int | None]

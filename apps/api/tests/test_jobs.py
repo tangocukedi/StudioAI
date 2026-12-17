@@ -30,6 +30,7 @@ class Runner:
         num_frames: int | None = None,
         *,
         quality: str = "standard",
+        resolution: str = "auto",
         source: bytes | None = None,
         strength: float | None = None,
     ) -> str:

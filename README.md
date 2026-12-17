@@ -146,6 +146,12 @@ Choose **Standard** for the original 49 denoising steps or **Draft** for a 20-st
 
 **Turbo** uses eight steps and separate [LightX2V adapters](https://huggingface.co/lightx2v/MiniMax-H3-Turbo) for generation and Character Swap. After download approval, run `uv run --locked modal run -m inference.video_cache::download_turbo` and verify completion before enabling `QWEN_API_ENABLE_TURBO=1` on the local API. Deploy the matching worker before using the new modes. The Mac launcher reads the flag from `.env.r2`. The browser API needs `alembic upgrade head` to update the job schema.
 
+**Resolution** is independent of **Quality**. Standard always uses 49 model evaluations. For a 16:9 scene, the 480p, 540p, 720p and Native presets generate 864 × 480, 960 × 544, 1280 × 704 and 1344 × 768 respectively. Other shapes follow the reference aspect ratio rounded to the model grid. Automatic preserves the earlier behavior, using 540p for Turbo Character Swap and Native otherwise. Smaller frames can soften faces. Enter a seed to repeat a setup or leave it blank for a random seed.
+
+After deploying the matching worker, set `QWEN_API_ENABLE_VIDEO_RESOLUTION=1` in the local API environment (`.env.r2` on Mac) and restart Studio. Until then, the selector stays on Automatic. The Mac launcher applies migration 0008 automatically. For a standalone API run `uv run --locked alembic upgrade head` first.
+
+On Mac, open a completed clip and choose **Download → Original MP4** or export at 720p or 1080p. FFmpeg runs locally, fits the video inside an HD frame, preserves orientation and audio, and pads the edges where needed. Square clips stay square. Exporting resizes existing pixels without regenerating detail. The private original remains unchanged. **Generation details** shows available worker measurements.
+
 Studio submits video jobs immediately when you choose Generate. Check Modal usage for actual charges, including any compute used before cancellation.
 
 In the Mac app, choose **Video → Character Swap**. Attach a 2–15 second MP4 or MOV up to 24 MiB and a character image up to 4 MiB. Describe who to replace, choose a duration close to the source, and start at strength 1.0. The app uses local FFmpeg to prepare the video at 24 fps without its audio. H3 generates new audio. Longer source footage is trimmed to the output duration. Reattach both files when reusing settings.

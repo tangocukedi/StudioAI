@@ -11,6 +11,7 @@ export interface Job {
   completedAt: string | null;
   objectKey: string | null;
   quality?: VideoQuality | null;
+  resolution?: VideoResolution | null;
   numFrames?: number | null;
   inferenceDurationMs: number | null;
   error: string | null;
@@ -22,9 +23,13 @@ export interface Draft {
 }
 
 export type MediaKind = "image" | "video";
+export const resolutions = ["auto", "480p", "540p", "720p", "native"] as const;
+export type VideoResolution = (typeof resolutions)[number];
 export type VideoQuality = "standard" | "draft" | "turbo";
 export interface VideoDraft {
   quality?: VideoQuality;
+  resolution?: VideoResolution;
+  seed?: string;
   numFrames?: number;
   prompt: string;
   imageBase64: string | null;
@@ -65,6 +70,7 @@ function readJob(value: unknown): Job {
     (job.completedAt !== null && typeof job.completedAt !== "string") ||
     (job.objectKey !== null && typeof job.objectKey !== "string") ||
     (job.inferenceDurationMs !== null && typeof job.inferenceDurationMs !== "number") ||
+    (job.resolution != null && !resolutions.some((size) => size === job.resolution)) ||
     (job.quality != null && !["standard", "draft", "turbo"].includes(job.quality)) ||
     (job.error !== null && typeof job.error !== "string")
   ) throw new ApiError("The API returned an invalid job.");
@@ -88,7 +94,11 @@ export async function videoConfig(signal: AbortSignal) {
   const response = await request("/api/videos/config", { signal });
   const config: unknown = await response.json();
   if (config && typeof config === "object" && "enabled" in config && typeof config.enabled === "boolean") {
-    return { enabled: config.enabled, turbo: "turbo" in config && config.turbo === true };
+    return {
+      enabled: config.enabled,
+      turbo: "turbo" in config && config.turbo === true,
+      resolution: "resolution" in config && config.resolution === true,
+    };
   }
   throw new ApiError("The API returned an invalid video configuration.");
 }
