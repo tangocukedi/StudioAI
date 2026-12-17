@@ -150,6 +150,8 @@ Choose **Standard** for the original 49 denoising steps or **Draft** for a 20-st
 
 After deploying the matching worker, set `QWEN_API_ENABLE_VIDEO_RESOLUTION=1` in the local API environment (`.env.r2` on Mac) and restart Studio. Until then, the selector stays on Automatic. The Mac launcher applies migration 0008 automatically. For a standalone API run `uv run --locked alembic upgrade head` first.
 
+The Mac preview loads a temporary copy of the selected MP4 and starts silent. Choose **Play sound on built-in output** to hear the clip through the Mac’s built-in audio device when available. This bypasses the system default audio route for the preview only. Downloads retain the original audio.
+
 On Mac, open a completed clip and choose **Download → Original MP4** or export at 720p or 1080p. FFmpeg runs locally, fits the video inside an HD frame, preserves orientation and audio, and pads the edges where needed. Square clips stay square. Exporting resizes existing pixels without regenerating detail. The private original remains unchanged. **Generation details** shows available worker measurements.
 
 Studio submits video jobs immediately when you choose Generate. Check Modal usage for actual charges, including any compute used before cancellation.

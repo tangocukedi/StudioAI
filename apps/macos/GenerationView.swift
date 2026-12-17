@@ -130,6 +130,7 @@ struct StudioPlayerView: NSViewRepresentable {
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
         view.controlsStyle = .inline
+        view.allowsVideoFrameAnalysis = false
         return view
     }
 
@@ -143,13 +144,41 @@ struct StudioPlayerView: NSViewRepresentable {
     }
 }
 
+private struct VideoPreview: View {
+    @ObservedObject var playback: VideoPlayback
+    let failed: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let item = playback.player.currentItem {
+                StudioPlayerView(player: playback.player)
+                    .onReceive(item.publisher(for: \.status).receive(on: DispatchQueue.main)) { status in
+                        if status == .failed && playback.player.currentItem === item { failed() }
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification,
+                                                                   object: item).receive(on: DispatchQueue.main)) { _ in
+                        if playback.player.currentItem === item { failed() }
+                    }
+            }
+            if playback.canEnableSound {
+                Button { playback.toggleSound() } label: {
+                    Label(playback.sound ? "Mute preview" : "Play sound on built-in output",
+                          systemImage: playback.sound ? "speaker.slash" : "speaker.wave.2")
+                }.controlSize(.small)
+            } else {
+                Text("Silent preview").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 private struct MediaPreview: View {
     let job: Job
     let kind: Workspace
     let api: StudioAPI
     var thumbnail = false
     @State private var image: NSImage?
-    @State private var player: AVPlayer?
+    @State private var playback: VideoPlayback?
     @State private var failed = false
     @State private var revision = 0
 
@@ -159,23 +188,30 @@ private struct MediaPreview: View {
                 Button("Reload preview") { revision += 1 }
             } else if let image {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).accessibilityLabel(job.prompt)
-            } else if let player, let item = player.currentItem {
-                StudioPlayerView(player: player)
-                    .onReceive(item.publisher(for: \.status).receive(on: DispatchQueue.main)) { state in
-                        if state == .failed { self.player = nil; failed = true }
-                    }
+            } else if let playback {
+                VideoPreview(playback: playback) {
+                    playback.stop()
+                    self.playback = nil
+                    failed = true
+                }
             } else { ProgressView().controlSize(.small) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onDisappear { player?.pause() }
+        .onDisappear { playback?.stop(); playback = nil }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            playback?.stop()
+        }
         .task(id: revision) {
             failed = false
             do {
-                let url = try await api.link(job, kind: kind)
                 if kind == .video && !thumbnail {
+                    let loaded = try await VideoPlayback.load(job, api: api)
                     try Task.checkCancellation()
-                    player = AVPlayer(url: url)
-                } else if kind == .video {
+                    playback = loaded
+                    return
+                }
+                let url = try await api.link(job, kind: kind)
+                if kind == .video {
                     let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
                     generator.appliesPreferredTrackTransform = true
                     generator.maximumSize = CGSize(width: 240, height: 180)

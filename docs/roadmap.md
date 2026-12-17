@@ -115,3 +115,8 @@ Local worker changes enable the Qwen3VL video pixel cap for swaps and reduce bot
 Added per-job presets and optional video seeds in the Mac and browser clients. Studio for Mac can export existing clips locally at 720p or 1080p. Verified synthetic landscape, portrait and square clips with H.264 and AAC. The new worker records performance measurements. H200 remains the default. Custom resolution deployment and paid comparisons are pending.
 
 For the next approved comparison, use the same synthetic source clip, reference, prompt, seed 42, strength 1.0, 124 frames, Standard, and 540p. Start with H200. Check identity and motion before spending credits on B200. Record actual Modal usage for each isolated run, worker load time, inference seconds, peak GPU and host memory and whether the container was cold. Use the same worker revision and memory request for both. Compare the original MP4s before local export. A separate B200 deployment uses the existing `H3_GPU_TYPE=B200` override. Restore H200 after the experiment unless a change is approved. A short benchmark cannot predict long-clip cost by simple multiplication.
+
+
+### Mac video preview stability
+
+Reproduced a playback stall using a synthetic H.264 MP4 with silent AAC audio. Core Audio reported default-output startup failures and the main thread blocked inside AVPlayer. The inline player now starts with a video-only composition and offers opt-in built-in audio. The local check in `apps/macos/tests/VideoPlaybackCheck.swift` exercises playback, sound switching when available, seeking, cleanup and invalid input. No cloud generation is required.
