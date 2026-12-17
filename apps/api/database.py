@@ -6,6 +6,7 @@ from sqlalchemy import JSON, Engine, String, create_engine, event, func, select,
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from apps.api.schemas import JobStatus, MediaKind
+from apps.api.video_budget import CONFIRM_CENTS, BudgetExceeded, ConfirmationRequired
 
 
 def utc_now() -> str:
@@ -16,12 +17,22 @@ class Base(DeclarativeBase):
     pass
 
 
+class VideoBudget(Base):
+    __tablename__ = "video_budget"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    limit_cents: Mapped[int]
+
+
 class Job(Base):
     __tablename__ = "generation_jobs"
 
     id: Mapped[str] = mapped_column(primary_key=True)
     idempotency_key: Mapped[str] = mapped_column(String(128), unique=True)
     kind: Mapped[MediaKind] = mapped_column(String(5), server_default="image")
+    estimate_cents: Mapped[int | None]
+    quality: Mapped[str | None]
+    swap_strength: Mapped[float | None]
     num_frames: Mapped[int | None]
     request_hash: Mapped[str]
     prompt: Mapped[str]
@@ -53,7 +64,25 @@ class Jobs:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
 
-    def reserve(self, job: Job, active_limit: int) -> tuple[Job | None, bool]:
+    @staticmethod
+    def budget(session: Session) -> tuple[int, int]:
+        limit = session.get_one(VideoBudget, 1).limit_cents
+        spent = session.scalar(select(func.sum(Job.estimate_cents))) or 0
+        return limit, spent
+
+    def video_budget(self, new_limit: int | None = None) -> tuple[int, int]:
+        with Session(self.engine) as session:
+            if new_limit is not None:
+                session.execute(
+                    update(VideoBudget).where(VideoBudget.id == 1).values(limit_cents=new_limit)
+                )
+            result = self.budget(session)
+            session.commit()
+            return result
+
+    def reserve(
+        self, job: Job, active_limit: int, confirmed_cents: int | None = None
+    ) -> tuple[Job | None, bool]:
         with Session(self.engine, expire_on_commit=False) as session:
             # Reserve SQLite's writer lock before checking the key and queue limit.
             # This no-op UPDATE also works with modern SQLite transaction control.
@@ -78,6 +107,12 @@ class Jobs:
             if active is not None and active >= active_limit:
                 session.commit()
                 return None, False
+            if job.estimate_cents is not None:
+                limit, spent = self.budget(session)
+                if spent + job.estimate_cents > limit:
+                    raise BudgetExceeded()
+                if job.estimate_cents >= CONFIRM_CENTS and confirmed_cents != job.estimate_cents:
+                    raise ConfirmationRequired()
             session.add(job)
             session.commit()
             return job, True

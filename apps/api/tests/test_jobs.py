@@ -28,6 +28,10 @@ class Runner:
         seed: int,
         frame: bytes | None = None,
         num_frames: int | None = None,
+        *,
+        quality: str = "standard",
+        source: bytes | None = None,
+        strength: float | None = None,
     ) -> str:
         self.calls += 1
         if self.submit_error:

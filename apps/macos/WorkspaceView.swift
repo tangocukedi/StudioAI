@@ -16,25 +16,26 @@ struct Attachment {
     let name: String
     let base64: String
 
-    @MainActor static func choose() async throws -> Attachment? {
+    @MainActor static func choose(video: Bool) async throws -> Attachment? {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.jpeg, .png, .webP]
+        panel.allowedContentTypes = video ? [.mpeg4Movie, .quickTimeMovie] : [.jpeg, .png, .webP]
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        return try await read(url)
+        return try await read(url, video: video)
     }
 
-    private static func read(_ url: URL) async throws -> Attachment {
+    private static func read(_ url: URL, video: Bool) async throws -> Attachment {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
-        let limit = 4 * 1024 * 1024
+        let limit = (video ? 24 : 4) * 1024 * 1024
         guard let data = try file.read(upToCount: limit + 1), !data.isEmpty, data.count <= limit
-        else { throw StudioError("Choose a nonempty JPEG, PNG, or WebP up to 4 MiB.") }
+        else { throw StudioError(video ? "Choose an MP4 or MOV up to 24 MiB." : "Choose a nonempty JPEG, PNG, or WebP up to 4 MiB.") }
         return Attachment(name: url.lastPathComponent, base64: data.base64EncodedString())
     }
 }
 
 struct AttachmentPicker: View {
     let label: String
+    var video = false
     @Binding var attachment: Attachment?
     @Binding var error: String?
     var body: some View {
@@ -42,7 +43,7 @@ struct AttachmentPicker: View {
             Button {
                 Task {
                     do {
-                        if let picked = try await Attachment.choose() { attachment = picked; error = nil }
+                        if let picked = try await Attachment.choose(video: video) { attachment = picked; error = nil }
                     } catch { self.error = error.localizedDescription }
                 }
             } label: { Label(attachment?.name ?? label, systemImage: "paperclip").lineLimit(1) }

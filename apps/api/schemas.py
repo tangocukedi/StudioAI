@@ -56,7 +56,19 @@ class VideoRequest(BaseModel):
         Annotated[str, StringConstraints(min_length=1, max_length=ENCODED_IMAGE_LIMIT)] | None
     ) = None
 
+    quality: Literal["standard", "draft", "turbo"] = "standard"
     numFrames: VideoFrames = DEFAULT_FRAMES
+    sourceVideoBase64: str | None = Field(default=None, min_length=1, max_length=33554432)
+    swapStrength: float | None = Field(default=None, ge=0.1, le=1, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_swap(self) -> Self:
+        if self.sourceVideoBase64 is not None:
+            if self.imageBase64 is None or self.swapStrength is None:
+                raise ValueError("Character Swap requires both references and a strength.")
+        elif self.swapStrength is not None:
+            raise ValueError("Character Swap requires a source video.")
+        return self
 
 
 class MediaCompletion(BaseModel):
@@ -95,6 +107,8 @@ class JobView(BaseModel):
     updatedAt: datetime
     completedAt: datetime | None
     objectKey: str | None
+    quality: str | None
+    swapStrength: float | None
     numFrames: int | None
     inferenceDurationMs: int | None
     error: str | None

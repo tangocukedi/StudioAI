@@ -33,6 +33,10 @@ class JobRunner(Protocol):
         seed: int,
         frame: bytes | None = None,
         num_frames: int | None = None,
+        *,
+        quality: str = "standard",
+        source: bytes | None = None,
+        strength: float | None = None,
     ) -> str: ...
     def poll(self, call_id: str) -> Mapping[str, object] | None: ...
 
@@ -54,6 +58,10 @@ class ModalRunner:
         seed: int,
         frame: bytes | None = None,
         num_frames: int | None = None,
+        *,
+        quality: str = "standard",
+        source: bytes | None = None,
+        strength: float | None = None,
     ) -> str:
         secret_name = os.getenv("MODAL_R2_SECRET_NAME")
         if not secret_name:
@@ -67,6 +75,20 @@ class ModalRunner:
             )
             secret = modal.Secret.from_name(secret_name, required_keys=list(R2_ENV))
             configured = worker.with_options(secrets=[secret])
+            if self.kind == "video" and (source is not None or quality != "standard"):
+                instance = configured(character_swap=source is not None, turbo=quality == "turbo")
+                return str(
+                    instance.generate_to_r2.spawn(
+                        job_id,
+                        prompt,
+                        seed,
+                        frame,
+                        num_frames,
+                        source,
+                        strength if strength is not None else 1.0,
+                        quality,
+                    ).object_id
+                )
             method = configured().generate_to_r2
             call: modal.FunctionCall[object] = (
                 method.spawn(job_id, prompt, seed, frame, num_frames or DEFAULT_FRAMES)

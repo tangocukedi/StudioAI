@@ -85,3 +85,22 @@ The Video workspace supports MiniMax-H3 text-to-video and first-frame-to-video g
 The native and browser Video workspaces now select the frame count per request and restore it when reusing a job. The default remains 124 frames. Longer presets have local coverage. Their GPU runtime and memory requirements on the deployed A100 remain unmeasured.
 
 The local MP4 remained readable during follow-up verification. A subsequent Studio playback check found that R2 returned `NoSuchKey` for this completed job despite the local history entry. The cause of the missing object is unverified.
+
+## Character Swap
+
+Studio for macOS supports an explicit Character Swap mode with Akatz V1.5, Ref2VA, a source clip, a character image and per-job strength. Local API checks cover invalid inputs, replay and strength changes. The existing generation mode uses FL2VA.
+
+The approved A100 80 GB test loaded the verified V1.5 adapter and generated a 124-frame 768 × 768 H.264 clip with AAC audio at strength 1.0. The worker reported 2,164.94 seconds of inference. The downloaded MP4 passed the R2 checksum check. Sampled frames showed the orange reference robot moving right as in the source, with a changed background. The synthetic R2 object was removed after verification.
+
+## Video optimization · 2026-12-17
+
+The same 124-frame, seed-42 synthetic robot Character Swap at strength 1.0 took 1,137.56 seconds of worker-reported inference on one H200 and 2,164.94 seconds in the earlier A100 80 GB test. The H200 output passed SHA-256 verification and contained 768 × 768 H.264 video and AAC audio. Three sampled frames showed rightward motion and the orange reference appearance. At the published GPU rates ($0.001386/s and $0.000747/s) plus 192 GiB at $0.00000222/GiB/s, the inference estimates are $2.06 and $2.54. CPU, startup, idle time, excess memory, storage and transfer are excluded. This is one sample per GPU. [Modal pricing](https://modal.com/pricing)
+
+The video worker now defaults to H200. The Mac and browser clients expose Standard (49 model evaluations) and Draft (20). Draft has local coverage only. Turbo (8) requires the local API feature flag. The scheduler counts the terminal zero, so each mode requests one more grid point than evaluations. [H3 scheduler](https://github.com/huggingface/diffusers/blob/v0.43.0/src/diffusers/schedulers/scheduling_minimax_h3.py)
+
+INT8 weight-only loading via TorchAO is documented for the H3 transformer and text encoder. The Ref2VA partition and combined LoRAs need separate validation. Lower weight memory alone does not lower the host memory reservation. Keep BF16 until measured peak usage and quality justify a change. [Diffusers H3 memory guide](https://github.com/huggingface/diffusers/blob/v0.43.0/docs/source/en/api/pipelines/minimax_h3.md#memory)
+
+
+### 2026-12-17 — Video cost controls
+
+Both pinned LightX2V adapters passed checksum verification in the video cache. The H200 worker was deployed and Turbo enabled locally for generation and Character Swap. Studio shows estimates, requires confirmation for expensive jobs and reserves the estimated amount against an editable cumulative limit. Local tests cover concurrent submissions, replay, rejection, ambiguous outcomes and history deletion. Turbo GPU compatibility, quality and actual charges still need a separately approved run.

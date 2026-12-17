@@ -10,6 +10,7 @@ export interface Job {
   updatedAt: string;
   completedAt: string | null;
   objectKey: string | null;
+  quality?: VideoQuality | null;
   numFrames?: number | null;
   inferenceDurationMs: number | null;
   error: string | null;
@@ -21,7 +22,9 @@ export interface Draft {
 }
 
 export type MediaKind = "image" | "video";
+export type VideoQuality = "standard" | "draft" | "turbo";
 export interface VideoDraft {
+  quality?: VideoQuality;
   numFrames?: number;
   prompt: string;
   imageBase64: string | null;
@@ -62,6 +65,7 @@ function readJob(value: unknown): Job {
     (job.completedAt !== null && typeof job.completedAt !== "string") ||
     (job.objectKey !== null && typeof job.objectKey !== "string") ||
     (job.inferenceDurationMs !== null && typeof job.inferenceDurationMs !== "number") ||
+    (job.quality != null && !["standard", "draft", "turbo"].includes(job.quality)) ||
     (job.error !== null && typeof job.error !== "string")
   ) throw new ApiError("The API returned an invalid job.");
   return job as Job;
@@ -80,20 +84,37 @@ export async function readJobStatus(id: string, signal?: AbortSignal) {
   return { job: readJob(await response.json()), delay: Number.isFinite(delay) && delay > 0 ? delay * 1000 : 3000 };
 }
 
-export async function videoEnabled(signal: AbortSignal): Promise<boolean> {
+export async function videoConfig(signal: AbortSignal) {
   const response = await request("/api/videos/config", { signal });
   const config: unknown = await response.json();
   if (config && typeof config === "object" && "enabled" in config && typeof config.enabled === "boolean") {
-    return config.enabled;
+    return { enabled: config.enabled, turbo: "turbo" in config && config.turbo === true };
   }
   throw new ApiError("The API returned an invalid video configuration.");
 }
 
-export async function submitJob(draft: Draft | VideoDraft, key: string): Promise<Job> {
+export interface VideoBudget {
+  limitCents: number;
+  spentCents: number;
+  confirmCents: number;
+  estimates: Record<VideoQuality, Record<string, number>>;
+}
+
+export async function videoBudget(signal: AbortSignal): Promise<VideoBudget> {
+  const response = await request("/api/videos/budget", { signal });
+  return response.json();
+}
+
+export async function saveVideoLimit(cents: number) {
+  await request("/api/videos/budget?limitCents=" + cents, { method: "PUT" });
+}
+
+export async function submitJob(draft: Draft | VideoDraft, key: string, confirmedCents?: number): Promise<Job> {
   const video = "imageBase64" in draft;
   const response = await request(video ? "/api/videos" : "/api/jobs", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+    headers: { "Content-Type": "application/json", "Idempotency-Key": key,
+      ...(confirmedCents === undefined ? {} : { "X-Confirmed-Video-Cents": String(confirmedCents) }) },
     body: JSON.stringify(video ? draft : { prompt: draft.prompt, seed: draft.seed || null }),
   });
   return readJob(await response.json());

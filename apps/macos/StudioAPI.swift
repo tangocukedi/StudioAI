@@ -21,6 +21,8 @@ struct Job: Decodable, Identifiable {
     let prompt, seed, createdAt: String
     let status: JobStatus
     let error: String?
+    let quality: String?
+    let swapStrength: Double?
     let numFrames: Int?
     let inferenceDurationMs: Int?
     var path: String { "api/jobs/\(id.uuidString.lowercased())" }
@@ -31,6 +33,9 @@ struct GenerationDraft: Encodable, Equatable {
     var seed: String?
     var imageBase64: String?
     var numFrames: Int?
+    var sourceVideoBase64: String?
+    var quality: String?
+    var swapStrength: Double?
 }
 
 struct ChatExchange: Encodable {
@@ -64,7 +69,7 @@ struct StudioAPI: Sendable {
     private let session = URLSession(configuration: .ephemeral)
 
     private func request(_ path: String, method: String = "GET", body: Data? = nil,
-                         key: UUID? = nil, query: [URLQueryItem] = []) async throws -> Data {
+                         key: UUID? = nil, confirmedCents: Int? = nil, query: [URLQueryItem] = []) async throws -> Data {
         var parts = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)
         parts?.queryItems = query.isEmpty ? nil : query
         guard let url = parts?.url else { throw StudioError("Invalid API address.") }
@@ -72,6 +77,9 @@ struct StudioAPI: Sendable {
         request.httpMethod = method
         request.httpBody = body
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if let confirmedCents {
+            request.setValue(String(confirmedCents), forHTTPHeaderField: "X-Confirmed-Video-Cents")
+        }
         if let key { request.setValue(key.uuidString, forHTTPHeaderField: "Idempotency-Key") }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw StudioError("Invalid API response.") }
@@ -92,9 +100,9 @@ struct StudioAPI: Sendable {
     func reply(_ ticket: String) async throws -> ChatReply {
         try await JSONDecoder().decode(ChatReply.self, from: request("api/chat/\(ticket)"))
     }
-    func generate(_ kind: Workspace, draft: GenerationDraft, key: UUID) async throws -> Job {
+    func generate(_ kind: Workspace, draft: GenerationDraft, key: UUID, confirmedCents: Int? = nil) async throws -> Job {
         let data = try await request(kind == .video ? "api/videos" : "api/jobs", method: "POST",
-                                     body: JSONEncoder().encode(draft), key: key)
+                                     body: JSONEncoder().encode(draft), key: key, confirmedCents: confirmedCents)
         return try JSONDecoder().decode(Job.self, from: data)
     }
     func history(_ kind: Workspace, offset: Int) async throws -> [Job] {
@@ -107,9 +115,27 @@ struct StudioAPI: Sendable {
     func status(_ job: Job) async throws -> Job {
         try await JSONDecoder().decode(Job.self, from: request(job.path))
     }
-    func videoEnabled() async throws -> Bool {
-        struct Config: Decodable { let enabled: Bool }
-        return try await JSONDecoder().decode(Config.self, from: request("api/videos/config")).enabled
+    struct VideoBudget: Decodable {
+        let limitCents, spentCents, confirmCents: Int
+        let estimates: [String: [String: Int]]
+        var remaining: Int { max(0, limitCents - spentCents) }
+    }
+
+    func videoBudget() async throws -> VideoBudget {
+        try await JSONDecoder().decode(VideoBudget.self, from: request("api/videos/budget"))
+    }
+
+    func saveBudget(_ cents: Int) async throws {
+        _ = try await request("api/videos/budget", method: "PUT",
+                              query: [URLQueryItem(name: "limitCents", value: String(cents))])
+    }
+
+    struct VideoConfig: Decodable {
+        let enabled: Bool
+        let turbo: Bool?
+    }
+    func videoConfig() async throws -> VideoConfig {
+        try await JSONDecoder().decode(VideoConfig.self, from: request("api/videos/config"))
     }
     func delete(_ job: Job) async throws { _ = try await request(job.path, method: "DELETE") }
     func link(_ job: Job, kind: Workspace, download: Bool = false) async throws -> URL {

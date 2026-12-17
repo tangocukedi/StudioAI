@@ -8,7 +8,11 @@ dependencies = ["modal==1.6.4", "pillow==11.3.0", "boto3==1.40.76"]
 dev = [{include-group = "api"}, "pytest>=8", "ruff", "mypy", "boto3-stubs[s3]==1.40.76", "httpx2>=2,<3"]
 api = ["fastapi>=0.115,<1", "sqlalchemy>=2.0,<2.1", "alembic>=1.14,<2", "uvicorn>=0.34,<1"]
 download = ["huggingface-hub==2.5.0; sys_platform == 'linux'"]
-video = [{include-group = "gpu"}, "av==16.0.1; sys_platform == 'linux'"]
+video = [
+    {include-group = "gpu"},
+    "av==16.0.1; sys_platform == 'linux'",
+    "peft==0.19.1 ; sys_platform == 'linux'",
+]
 gpu = [
     {include-group = "download"},
     "torch==2.9.1; sys_platform == 'linux'",

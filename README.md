@@ -142,13 +142,25 @@ The validated baseline uses 768 × 1152, 35 steps, true CFG 5.0, and a single-sp
 
 Open **Video**, enter a scene description, and optionally attach a starting frame (JPEG, PNG, or WebP up to 4 MiB). Choose **Duration** (5.2, 8, 10.1, 12.3 or 14.4 seconds), then **Generate video**. Durations are rounded labels for 124, 192, 243, 294 and 345 frames at 24 fps with stereo audio. Longer clips can require more GPU memory and billed time. The worker allows up to 90 minutes per generation. Completed MP4s appear in Video history with playback and download controls. [MiniMax-H3 model card and license](https://huggingface.co/MiniMaxAI/MiniMax-H3)
 
-The first deployment requires approval for the model download, persistent Modal storage, and worker deployment. The BF16 transformer and text encoder alone total about 124 GB. The configured worker requests one A100 80 GB with 192 GiB of host RAM for CPU offloading. The first A100 smoke run measured 14 minutes 31 seconds of inference for a 5.2-second clip. Peak memory usage and the invoiced cost remain unverified. [Diffusers MiniMax-H3 memory guidance](https://github.com/huggingface/diffusers/blob/v0.43.0/docs/source/en/api/pipelines/minimax_h3.md#memory)
+Choose **Standard** for the original 49 denoising steps or **Draft** for a 20-step preview. Both use the existing H3 weights. Fewer steps can change motion, detail and character consistency. Studio records the choice with each job.
+
+**Turbo** uses eight steps and separate [LightX2V adapters](https://huggingface.co/lightx2v/MiniMax-H3-Turbo) for generation and Character Swap. After download approval, run `uv run --locked modal run -m inference.video_cache::download_turbo` and verify completion before enabling `QWEN_API_ENABLE_TURBO=1` on the local API. Deploy the matching worker before using the new modes. The Mac launcher reads the flag from `.env.r2`. The browser API needs `alembic upgrade head` for quality and budget tracking.
+
+**Video budget** starts at $12 per Studio database. Choose **Edit limit** to change the cumulative USD limit. Set it to zero to pause new video jobs. The Mac app migrates its database on launch. Earlier jobs are excluded. New estimates persist across restarts and history deletion. Jobs estimated at $1.50 or more require confirmation.
+
+Studio estimates $2.50 for Standard, $1.50 for Draft and $1.00 for Turbo at 124 frames. Estimates scale with frame count for both workflows. Draft and Turbo estimates are provisional. Studio cannot read your Modal balance or stop a running job at a dollar amount. Check actual charges in Modal before repeating a run.
+
+In the Mac app, choose **Video → Character Swap**. Attach a 2–15 second MP4 or MOV up to 24 MiB and a character image up to 4 MiB. Describe who to replace, choose a duration close to the source, and start at strength 1.0. The app uses local FFmpeg to prepare the video at 24 fps without its audio. H3 generates new audio. Longer source footage is trimmed to the output duration. Reattach both files when reusing settings.
+
+Character Swap uses [Akatz V1.5](https://huggingface.co/akatz-ai/MiniMax-H3-Character-Swap-LoRA) with H3 Ref2VA. After preparing the ordinary H3 cache, run `uv run --locked modal run -m inference.video_cache::download_swap` with approval before deploying. Install FFmpeg in the API process’s PATH or a standard Homebrew location. The adapter author’s [license and notice](https://huggingface.co/akatz-ai/MiniMax-H3-Character-Swap-LoRA/tree/main) are cached alongside the weights.
+
+The first deployment requires approval for the model download, persistent Modal storage, and worker deployment. The BF16 transformer and text encoder alone total about 124 GB. The configured worker requests one H200 with 192 GiB of host RAM for CPU offloading. The first A100 smoke run measured 14 minutes 31 seconds of inference for a 5.2-second clip. Peak memory usage and the invoiced cost remain unverified. [Diffusers MiniMax-H3 memory guidance](https://github.com/huggingface/diffusers/blob/v0.43.0/docs/source/en/api/pipelines/minimax_h3.md#memory)
 
 After approval, run these commands from the repository root. The first command caches the pinned components on CPU. The second deploys the private worker with zero minimum containers.
 
 ```sh
 uv run --locked modal run -m inference.video_cache::download
-H3_GPU_TYPE=A100-80GB uv run --locked modal deploy -m inference.video_app
+H3_GPU_TYPE=H200 uv run --locked modal deploy -m inference.video_app
 ```
 
 Set `QWEN_API_ENABLE_VIDEO=1` in the local API environment (or in `.env.r2` for Studio.app), configure the existing R2 credentials and `MODAL_R2_SECRET_NAME`, then restart the API or Studio.app. The browser setup also needs `alembic upgrade head` against its configured SQLite database. Each generation uses billable GPU time. To change the model revision, set the same full `H3_MODEL_REVISION` commit hash for both the cache command and deployment.

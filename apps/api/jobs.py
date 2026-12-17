@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
-from apps.api.attachments import normalize_image
+from apps.api.attachments import normalize_image, normalize_video
 from apps.api.cloud import GenerationFailed, Images, JobRunner, Rejected, Uncertain
 from apps.api.database import Job, Jobs, utc_now
 from apps.api.schemas import (
@@ -18,6 +18,7 @@ from apps.api.schemas import (
     MediaCompletion,
     VideoRequest,
 )
+from apps.api.video_budget import ESTIMATES
 from inference.r2 import image_key, video_key
 from inference.smoke import CFG, HEIGHT, STEPS, WIDTH
 from inference.video_model import DEFAULT_FRAMES
@@ -51,6 +52,8 @@ def job_view(job: Job) -> JobView:
         completedAt=completion.completed_at if completion else None,
         objectKey=job.object_key,
         numFrames=job.num_frames,
+        quality=job.quality,
+        swapStrength=job.swap_strength,
         inferenceDurationMs=round(completion.inference_seconds * 1000) if completion else None,
         error=job.error,
     )
@@ -63,12 +66,25 @@ class JobService:
         self.images = images
         self.active_limit = active_limit
 
-    def submit(self, request: GenerationRequest | VideoRequest, key: str) -> Job:
+    def submit(
+        self,
+        request: GenerationRequest | VideoRequest,
+        key: str,
+        confirmed_cents: int | None = None,
+    ) -> Job:
         job_id = uuid4()
         now = utc_now()
         frames = request.numFrames if isinstance(request, VideoRequest) else None
         # Keep the original fingerprint for retries of a default-length job from older clients.
         omitted = {"numFrames"} if frames == DEFAULT_FRAMES else set()
+        source = None
+        if isinstance(request, VideoRequest):
+            if request.quality == "standard":
+                omitted.add("quality")
+            if request.sourceVideoBase64 is None:
+                omitted.update({"sourceVideoBase64", "swapStrength"})
+            else:
+                source = normalize_video(request.sourceVideoBase64)
         fingerprint = hashlib.sha256(request.model_dump_json(exclude=omitted).encode()).hexdigest()
         video = isinstance(request, VideoRequest)
         frame = (
@@ -86,7 +102,12 @@ class JobService:
                 id=str(job_id),
                 idempotency_key=key,
                 request_hash=fingerprint,
+                estimate_cents=ESTIMATES[request.quality][str(frames)]
+                if isinstance(request, VideoRequest)
+                else None,
                 num_frames=frames,
+                quality=request.quality if isinstance(request, VideoRequest) else None,
+                swap_strength=request.swapStrength if isinstance(request, VideoRequest) else None,
                 kind="video" if video else "image",
                 prompt=request.prompt,
                 seed=seed,
@@ -96,6 +117,7 @@ class JobService:
                 next_check_at=after(300),
             ),
             self.active_limit,
+            confirmed_cents,
         )
         if job is None:
             raise QueueFull()
@@ -108,10 +130,23 @@ class JobService:
         if not created:
             return job
         try:
-            call_id = self.runner.submit(job_id, job.prompt, job.seed, frame, frames)
+            if source is not None or job.quality in ("draft", "turbo"):
+                call_id = self.runner.submit(
+                    job_id,
+                    job.prompt,
+                    job.seed,
+                    frame,
+                    frames,
+                    quality=job.quality or "standard",
+                    source=source,
+                    strength=job.swap_strength,
+                )
+            else:
+                call_id = self.runner.submit(job_id, job.prompt, job.seed, frame, frames)
         except Rejected:
             self.jobs.acknowledge(
-                job.id, {"status": "FAILED", "error": "Modal rejected submission."}
+                job.id,
+                {"status": "FAILED", "error": "Modal rejected submission.", "estimate_cents": None},
             )
         except Uncertain:
             logger.warning("modal_submission_unconfirmed job_id=%s", job.id)

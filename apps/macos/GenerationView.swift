@@ -2,15 +2,54 @@ import AVKit
 import CryptoKit
 import SwiftUI
 
+private func dollars(_ cents: Int) -> String {
+    String(format: "$%.2f", Double(cents) / 100)
+}
+
 @MainActor
 final class MediaLibrary: ObservableObject {
     @Published var prompt = ""
     @Published var seed = ""
     @Published var numFrames = 124
+    @Published var quality = "standard"
+    @Published var turboEnabled = false
+    @Published var swap = false
+    @Published var sourceVideo: Attachment?
+    @Published var character: Attachment?
+    @Published var strength = 1.0
     @Published var frame: Attachment?
     @Published var selected: UUID?
     @Published var gallery = false
     @Published var error: String?
+    @Published var budget: StudioAPI.VideoBudget?
+    var estimate: Int? { budget?.estimates[quality]?[String(numFrames)] }
+
+    func editBudget(_ api: StudioAPI) {
+        guard let budget else { return }
+        let dialog = NSAlert()
+        dialog.messageText = "Video spending limit"
+        dialog.informativeText = "Total in USD, including " + dollars(budget.spentCents)
+            + " already reserved. Estimates include new Studio video jobs only. Actual Modal charges can vary."
+        let field = NSTextField(string: String(format: "%.2f", Double(budget.limitCents) / 100))
+        field.frame = NSRect(x: 0, y: 0, width: 200, height: 24)
+        dialog.accessoryView = field
+        dialog.addButton(withTitle: "Save")
+        dialog.addButton(withTitle: "Cancel")
+        guard dialog.runModal() == .alertFirstButtonReturn else { return }
+        guard field.stringValue.wholeMatch(of: /[0-9]{1,4}(\.[0-9]{1,2})?/ ) != nil,
+              let amount = Double(field.stringValue) else {
+            error = "Enter a USD amount from 0 to 9999.99."
+            return
+        }
+        Task {
+            do {
+                try await api.saveBudget(Int((amount * 100).rounded()))
+                self.budget = try await api.videoBudget()
+                error = nil
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
     @Published var videoEnabled = false
     @Published private(set) var jobs: [Job] = []
     @Published private(set) var more = true
@@ -32,7 +71,12 @@ final class MediaLibrary: ObservableObject {
             }
             if next || jobs.count <= 20 { more = page.count == 20 }
             if selected == nil { selected = jobs.first?.id }
-            if kind == .video { videoEnabled = try await api.videoEnabled() }
+            if kind == .video {
+                let config = try await api.videoConfig()
+                budget = try await api.videoBudget()
+                videoEnabled = config.enabled
+                turboEnabled = config.turbo == true
+            }
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 
@@ -44,10 +88,25 @@ final class MediaLibrary: ObservableObject {
 
     func generate(_ kind: Workspace, _ api: StudioAPI) {
         guard !submitting, valid(kind) else { return }
+        let confirmed = kind == .video ? estimate : nil
+        if let confirmed, let budget, confirmed >= budget.confirmCents {
+            let dialog = NSAlert()
+            dialog.messageText = "Generate this video for about " + dollars(confirmed) + "?"
+            dialog.informativeText = "Estimated balance after this job: " + dollars(budget.remaining - confirmed)
+                + ". Actual Modal charges may vary."
+            dialog.addButton(withTitle: "Cancel")
+            dialog.addButton(withTitle: "Generate")
+            guard dialog.runModal() == .alertSecondButtonReturn else { return }
+        }
+        let swapping = kind == .video && swap
+        let reference = swapping ? character : frame
         let draft = GenerationDraft(prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
                                     seed: kind == .image && !seed.isEmpty ? seed : nil,
-                                    imageBase64: kind == .video ? frame?.base64 : nil,
-                                    numFrames: kind == .video && numFrames != 124 ? numFrames : nil)
+                                    imageBase64: kind == .video ? reference?.base64 : nil,
+                                    numFrames: kind == .video && numFrames != 124 ? numFrames : nil,
+                                    sourceVideoBase64: swapping ? sourceVideo?.base64 : nil,
+                                    quality: kind == .video && quality != "standard" ? quality : nil,
+                                    swapStrength: swapping ? strength : nil)
         submitting = true
         error = nil
         Task {
@@ -61,11 +120,15 @@ final class MediaLibrary: ObservableObject {
                 let defaults = UserDefaults.standard
                 let key = defaults.string(forKey: slot).flatMap(UUID.init(uuidString:)) ?? UUID()
                 defaults.set(key.uuidString, forKey: slot)
-                let job = try await api.generate(kind, draft: draft, key: key)
+                let job = try await api.generate(kind, draft: draft, key: key, confirmedCents: confirmed)
                 defaults.removeObject(forKey: slot)
                 update(job)
                 selected = job.id
             } catch { self.error = error.localizedDescription }
+            if kind == .video {
+                do { budget = try await api.videoBudget() }
+                catch { budget = nil; self.error = error.localizedDescription }
+            }
         }
     }
 
@@ -74,6 +137,11 @@ final class MediaLibrary: ObservableObject {
     }
     func valid(_ kind: Workspace) -> Bool {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == .video {
+            guard let budget, let estimate, estimate <= budget.remaining else { return false }
+        }
+        if kind == .video && quality == "turbo" && !turboEnabled { return false }
+        if kind == .video && swap && (sourceVideo == nil || character == nil) { return false }
         return !text.isEmpty && text.unicodeScalars.count <= 4000 && (kind == .video ? videoEnabled : validSeed)
     }
 
@@ -251,7 +319,24 @@ struct GenerationView: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(kind == .image ? "Prompt" : "Scene description").font(.headline)
+            if kind == .video {
+                Picker("Mode", selection: $library.swap) {
+                    Text("Generate").tag(false)
+                    Text("Character Swap").tag(true)
+                }.pickerStyle(.segmented).labelsHidden()
+            }
+            if library.swap {
+                AttachmentPicker(label: "Source video", video: true, attachment: $library.sourceVideo, error: $library.error)
+                Text("MP4 or MOV, 2–15 seconds, up to 24 MiB").font(.caption).foregroundStyle(.secondary)
+                AttachmentPicker(label: "Character image", attachment: $library.character, error: $library.error)
+                HStack {
+                    Slider(value: $library.strength, in: 0.1...1, step: 0.1) { Text("Strength") }
+                    Text(library.strength, format: .number.precision(.fractionLength(1))).monospacedDigit()
+                }
+                Text("Who should be replaced?").font(.headline)
+            } else {
+                Text(kind == .image ? "Prompt" : "Scene description").font(.headline)
+            }
             TextEditor(text: $library.prompt).font(.system(size: 15)).scrollContentBackground(.hidden)
                 .padding(8).frame(height: 110).background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 8))
                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.studioBorder).allowsHitTesting(false) }
@@ -263,13 +348,37 @@ struct GenerationView: View {
                 if !library.validSeed { Text("Use a whole number from 0 through \(Int64.max.description).").foregroundStyle(Color.studioWarning) }
                 Text("768 × 1152 · 35 steps · CFG 5.0").font(.caption).foregroundStyle(.secondary)
             } else {
-                AttachmentPicker(label: "Starting frame", attachment: $library.frame, error: $library.error)
+                if !library.swap {
+                    AttachmentPicker(label: "Starting frame", attachment: $library.frame, error: $library.error)
+                }
+                Picker("Quality", selection: $library.quality) {
+                    Text("Standard · 49 steps").tag("standard")
+                    Text("Draft · 20 steps").tag("draft")
+                    Text("Turbo · 8 steps").tag("turbo").disabled(!library.turboEnabled)
+                }
                 Picker("Duration", selection: $library.numFrames) {
                     ForEach([124, 192, 243, 294, 345], id: \.self) { frames in
                         Text("\((Double(frames) / 24).formatted(.number.rounded(rule: .toNearestOrAwayFromZero).precision(.fractionLength(0...1)))) seconds").tag(frames)
                     }
                 }
-                Text("24 fps · Stereo MP4").font(.caption).foregroundStyle(.secondary)
+                Text(library.swap ? "Character Swap V1.5 · New audio" : "24 fps · Stereo MP4").font(.caption).foregroundStyle(.secondary)
+                if let budget = library.budget, let estimate = library.estimate {
+                    Divider()
+                    HStack {
+                        Text("Estimated cost").font(.headline)
+                        Spacer()
+                        Text(dollars(estimate)).monospacedDigit().bold()
+                    }
+                    HStack {
+                        Text(dollars(budget.remaining) + " of " + dollars(budget.limitCents) + " left")
+                        Spacer()
+                        Button("Edit limit") { library.editBudget(api) }.disabled(library.submitting)
+                    }
+                    Text("Video estimates only. Modal charges may vary.").font(.caption).foregroundStyle(.secondary)
+                    if estimate > budget.remaining {
+                        Text("This estimate exceeds your video budget.").foregroundStyle(Color.studioWarning)
+                    }
+                }
                 if !library.videoEnabled && !library.loading { Text("Enable video with QWEN_API_ENABLE_VIDEO=1 and restart Studio.").font(.caption) }
             }
             Button(library.submitting ? "Submitting…" : "Generate \(kind.rawValue.lowercased())") {
@@ -287,6 +396,8 @@ struct GenerationView: View {
                 } else {
                     Text(job.error ?? job.status.rawValue.capitalized).frame(maxWidth: .infinity, minHeight: 120)
                 }
+                if let quality = job.quality { Text(quality.capitalized).font(.caption) }
+                if job.swapStrength != nil { Text("Character Swap V1.5").font(.caption) }
                 Text(job.prompt).lineLimit(3).textSelection(.enabled)
                 if let ms = job.inferenceDurationMs { Text("\(ms / 1000)s inference").font(.caption) }
                 ViewThatFits {
@@ -306,7 +417,14 @@ struct GenerationView: View {
 
     @ViewBuilder private func actions(_ job: Job) -> some View {
         Button(job.status == .failed ? "Retry settings" : "Reuse settings") {
-            if kind == .video { library.numFrames = job.numFrames ?? 124 }
+            if kind == .video {
+                library.numFrames = job.numFrames ?? 124
+                library.quality = job.quality ?? "standard"
+                library.swap = job.swapStrength != nil
+                library.strength = job.swapStrength ?? 1
+                library.sourceVideo = nil
+                library.character = nil
+            }
             library.prompt = job.prompt; library.seed = job.seed; library.frame = nil
         }
         if job.status == .completed {

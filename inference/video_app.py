@@ -22,7 +22,11 @@ from inference.video_model import (
     MODEL_ID,
     MOUNT,
     REVISION,
+    SWAP_DIR,
+    SWAP_FILE,
+    TURBO_DIR,
     VOLUME_NAME,
+    turbo_file,
 )
 
 app = modal.App(APP_NAME)
@@ -31,7 +35,7 @@ volume = modal.Volume.from_name(VOLUME_NAME)
 
 @app.cls(
     image=runtime_image("video", HF_HUB_OFFLINE="1", H3_MODEL_REVISION=REVISION),
-    gpu=os.getenv("H3_GPU_TYPE", "A100-80GB"),
+    gpu=os.getenv("H3_GPU_TYPE", "H200"),
     memory=196608,
     volumes={MOUNT: volume.with_mount_options(read_only=True)},
     min_containers=0,
@@ -42,6 +46,9 @@ volume = modal.Volume.from_name(VOLUME_NAME)
     retries=0,
 )
 class VideoInference:
+    turbo: bool = modal.parameter(default=False)
+    character_swap: bool = modal.parameter(default=False)
+
     @modal.enter()
     def load(self) -> None:
         import torch
@@ -50,8 +57,37 @@ class VideoInference:
         if not (BUNDLE / "READY").is_file():
             raise RuntimeError("Prepare the MiniMax-H3 model cache before inference.")
         manager = ComponentsManager()
-        self.pipe = ModularPipeline.from_pretrained(str(BUNDLE), components_manager=manager)
-        self.pipe.load_components(workflow="fl2va", dtype=torch.bfloat16)
+        if self.character_swap:
+            if not (SWAP_DIR / "READY").is_file():
+                raise RuntimeError("Prepare Character Swap V1.5 first.")
+            self.pipe = ModularPipeline.from_pretrained(
+                str(BUNDLE), workflow="ref2va", components_manager=manager
+            )
+            self.pipe.load_components(dtype=torch.bfloat16)
+            self.pipe.load_lora_weights(
+                str(SWAP_DIR),
+                weight_name=SWAP_FILE,
+                adapter_name="swap",
+                load_into_transformer_ref=True,
+                local_files_only=True,
+            )
+            if "swap" not in self.pipe.transformer_ref.peft_config:
+                raise RuntimeError("Character Swap adapter did not load.")
+        else:
+            self.pipe = ModularPipeline.from_pretrained(str(BUNDLE), components_manager=manager)
+            self.pipe.load_components(workflow="fl2va", dtype=torch.bfloat16)
+        if self.turbo:
+            if not (TURBO_DIR / "READY").is_file():
+                raise RuntimeError("Prepare the Turbo adapters first.")
+            self.pipe.load_lora_weights(
+                str(TURBO_DIR),
+                weight_name=turbo_file("ref2v" if self.character_swap else "fl2v"),
+                adapter_name="turbo",
+                load_into_transformer_ref=self.character_swap,
+                local_files_only=True,
+            )
+            self.pipe.scheduler.set_shift(6.0)
+            self.pipe.audio_scheduler.set_shift(3.0)
         manager.enable_auto_cpu_offload(device="cuda", memory_reserve_margin="12GB")
 
     @modal.method()
@@ -62,25 +98,68 @@ class VideoInference:
         seed: int,
         frame: bytes | None,
         num_frames: int = DEFAULT_FRAMES,
+        source: bytes | None = None,
+        strength: float = 1.0,
+        quality: str = "standard",
     ) -> dict[str, str]:
         import torch
         from diffusers.utils.export_utils import encode_video
 
         if not prompt.strip() or len(prompt) > 4000 or not 0 <= seed < 2**63:
             raise ValueError("Invalid video generation parameters.")
+        if quality not in ("standard", "draft", "turbo") or self.turbo != (quality == "turbo"):
+            raise ValueError("Invalid quality for this worker.")
+        steps = {"standard": 49, "draft": 20, "turbo": 8}[quality]
         if num_frames not in FRAME_OPTIONS:
             raise ValueError("Unsupported video duration.")
         image = None
         if frame is not None:
-            with Image.open(BytesIO(frame), formats=["JPEG"]) as source:
-                image = source.convert("RGB")
+            with Image.open(BytesIO(frame), formats=["JPEG"]) as still:
+                image = still.convert("RGB")
+        inputs: dict[str, object] = {"image": image}
+        if self.character_swap:
+            from diffusers.modular_pipelines.minimax_h3 import (
+                MiniMaxH3ImageReference,
+                MiniMaxH3VideoReference,
+            )
+
+            if not source or image is None or not 0.1 <= strength <= 1.0:
+                raise ValueError("Character Swap requires video, image and valid strength.")
+            with TemporaryDirectory() as directory:
+                clip = Path(directory) / "source.mp4"
+                clip.write_bytes(source)
+                video = MiniMaxH3VideoReference.from_file(str(clip))
+            from diffusers.modular_pipelines.minimax_h3.modular_pipeline import resolve_canvas_size
+
+            height, width = resolve_canvas_size(
+                video.frames.shape[2], video.frames.shape[1], 32, 768, 768 * 1344
+            )
+            inputs = {
+                "references": [video, MiniMaxH3ImageReference(image=image)],
+                "width": width,
+                "height": height,
+            }
+            if self.turbo:
+                self.pipe.transformer_ref.set_adapters(["swap", "turbo"], weights=[strength, 1.0])
+            else:
+                self.pipe.transformer_ref.set_adapters("swap", weights=strength)
+            prompt = (
+                "Replace the specified character in <Video 1> with the character in <Picture 1>. "
+                "Keep the reference appearance and clothing. Follow the original movement and "
+                "expressions. Preserve the environment and other characters. " + prompt
+            )
+        elif source is not None:
+            raise ValueError("Video references require Character Swap.")
         storage = R2Storage.from_env()
+        torch.cuda.reset_peak_memory_stats()
         started = monotonic()
         with torch.inference_mode():
             result = self.pipe(
                 prompt=prompt,
-                image=image,
+                **inputs,
                 num_frames=num_frames,
+                # MiniMaxH3Scheduler includes a terminal zero in the grid.
+                num_inference_steps=steps + 1,
                 generator=torch.Generator().manual_seed(seed),
                 output=["videos", "audio", "sampling_rate"],
             )
@@ -99,9 +178,16 @@ class VideoInference:
                 "seed": str(seed),
                 "model": MODEL_ID,
                 "num_frames": str(num_frames),
+                "quality": quality,
+                "steps": str(steps),
+                "gpu": torch.cuda.get_device_name(0),
+                "peak_cuda_bytes": str(torch.cuda.max_memory_allocated()),
                 "model_revision": REVISION,
                 "inference_seconds": str(elapsed),
                 "completed_at": datetime.now(UTC).isoformat(),
             }
+            if self.character_swap:
+                metadata["adapter"] = SWAP_FILE
+                metadata["strength"] = str(strength)
             key = storage.upload_video(job_id, output.read_bytes(), metadata)
         return {**metadata, "object_key": key}

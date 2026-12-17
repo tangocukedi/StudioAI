@@ -32,6 +32,7 @@ from apps.api.schemas import (
     VideoLink,
     VideoRequest,
 )
+from apps.api.video_budget import CONFIRM_CENTS, ESTIMATES, BudgetExceeded, ConfirmationRequired
 from inference.r2 import URL_TTL_SECONDS
 
 IdempotencyKey = Annotated[
@@ -48,6 +49,7 @@ def create_app(
     cloud_enabled: bool = False,
     chat_enabled: bool = False,
     video_enabled: bool = False,
+    turbo_enabled: bool = False,
     video_runner: JobRunner | None = None,
     videos: Images | None = None,
     active_limit: int = 4,
@@ -70,7 +72,7 @@ def create_app(
                 lambda: (
                     inspect(engine).has_table(Job.__tablename__)
                     and any(
-                        col["name"] == "kind"
+                        col["name"] == "estimate_cents"
                         for col in inspect(engine).get_columns(Job.__tablename__)
                     )
                 )
@@ -157,9 +159,23 @@ def create_app(
         check_origin(request)
         video = isinstance(payload, VideoRequest)
         require_cloud("video" if video else "image")
+        if isinstance(payload, VideoRequest) and payload.quality == "turbo" and not turbo_enabled:
+            raise HTTPException(503, "Turbo adapters are not enabled.")
         selected_service = video_service if video else service
         try:
-            job = selected_service.submit(payload, key)
+            confirmed = request.headers.get("X-Confirmed-Video-Cents", "")
+            amount = (
+                int(confirmed)
+                if confirmed.isascii() and confirmed.isdigit() and len(confirmed) <= 8
+                else None
+            )
+            job = selected_service.submit(payload, key, amount)
+        except BudgetExceeded:
+            raise HTTPException(
+                409, "Video budget exceeded. Refresh the estimate or edit the limit."
+            ) from None
+        except ConfirmationRequired:
+            raise HTTPException(409, "Review and confirm the current video estimate.") from None
         except InvalidImage as error:
             raise HTTPException(422, str(error)) from None
         except DuplicateKey:
@@ -179,9 +195,28 @@ def create_app(
 
     @app.get("/api/videos/config")
     def video_config() -> dict[str, bool]:
-        return {"enabled": video_enabled}
+        return {"enabled": video_enabled, "turbo": turbo_enabled}
 
-    @app.post("/api/videos", status_code=202)
+    @app.get("/api/videos/budget")
+    def read_budget(response: Response) -> dict[str, object]:
+        response.headers["Cache-Control"] = "no-store"
+        limit, spent = jobs.video_budget()
+        return {
+            "limitCents": limit,
+            "spentCents": spent,
+            "confirmCents": CONFIRM_CENTS,
+            "estimates": ESTIMATES,
+        }
+
+    @app.put("/api/videos/budget")
+    def update_budget(
+        request: Request, limitCents: Annotated[int, Query(ge=0, le=999999)]
+    ) -> dict[str, int]:
+        check_origin(request)
+        limit, spent = jobs.video_budget(limitCents)
+        return {"limitCents": limit, "spentCents": spent}
+
+    @app.post("/api/videos", status_code=202, max_body_size=40 * 1024 * 1024)
     def submit_video(
         payload: VideoRequest, key: IdempotencyKey, request: Request, response: Response
     ) -> JobView:
@@ -265,6 +300,7 @@ app = create_app(
     ModalRunner(),
     R2Images(),
     cloud_enabled=os.getenv("QWEN_API_ENABLE_CLOUD") == "1",
+    turbo_enabled=os.getenv("QWEN_API_ENABLE_TURBO") == "1",
     video_enabled=os.getenv("QWEN_API_ENABLE_VIDEO") == "1",
     chat_enabled=os.getenv("QWEN_API_ENABLE_CHAT") == "1",
 )
