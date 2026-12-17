@@ -2,10 +2,6 @@ import AVKit
 import CryptoKit
 import SwiftUI
 
-private func dollars(_ cents: Int) -> String {
-    String(format: "$%.2f", Double(cents) / 100)
-}
-
 @MainActor
 final class MediaLibrary: ObservableObject {
     @Published var prompt = ""
@@ -21,35 +17,6 @@ final class MediaLibrary: ObservableObject {
     @Published var selected: UUID?
     @Published var gallery = false
     @Published var error: String?
-    @Published var budget: StudioAPI.VideoBudget?
-    var estimate: Int? { budget?.estimates[quality]?[String(numFrames)] }
-
-    func editBudget(_ api: StudioAPI) {
-        guard let budget else { return }
-        let dialog = NSAlert()
-        dialog.messageText = "Video spending limit"
-        dialog.informativeText = "Total in USD, including " + dollars(budget.spentCents)
-            + " already reserved. Estimates include new Studio video jobs only. Actual Modal charges can vary."
-        let field = NSTextField(string: String(format: "%.2f", Double(budget.limitCents) / 100))
-        field.frame = NSRect(x: 0, y: 0, width: 200, height: 24)
-        dialog.accessoryView = field
-        dialog.addButton(withTitle: "Save")
-        dialog.addButton(withTitle: "Cancel")
-        guard dialog.runModal() == .alertFirstButtonReturn else { return }
-        guard field.stringValue.wholeMatch(of: /[0-9]{1,4}(\.[0-9]{1,2})?/ ) != nil,
-              let amount = Double(field.stringValue) else {
-            error = "Enter a USD amount from 0 to 9999.99."
-            return
-        }
-        Task {
-            do {
-                try await api.saveBudget(Int((amount * 100).rounded()))
-                self.budget = try await api.videoBudget()
-                error = nil
-            } catch { self.error = error.localizedDescription }
-        }
-    }
-
     @Published var videoEnabled = false
     @Published private(set) var jobs: [Job] = []
     @Published private(set) var more = true
@@ -73,7 +40,6 @@ final class MediaLibrary: ObservableObject {
             if selected == nil { selected = jobs.first?.id }
             if kind == .video {
                 let config = try await api.videoConfig()
-                budget = try await api.videoBudget()
                 videoEnabled = config.enabled
                 turboEnabled = config.turbo == true
             }
@@ -88,16 +54,6 @@ final class MediaLibrary: ObservableObject {
 
     func generate(_ kind: Workspace, _ api: StudioAPI) {
         guard !submitting, valid(kind) else { return }
-        let confirmed = kind == .video ? estimate : nil
-        if let confirmed, let budget, confirmed >= budget.confirmCents {
-            let dialog = NSAlert()
-            dialog.messageText = "Generate this video for about " + dollars(confirmed) + "?"
-            dialog.informativeText = "Estimated balance after this job: " + dollars(budget.remaining - confirmed)
-                + ". Actual Modal charges may vary."
-            dialog.addButton(withTitle: "Cancel")
-            dialog.addButton(withTitle: "Generate")
-            guard dialog.runModal() == .alertSecondButtonReturn else { return }
-        }
         let swapping = kind == .video && swap
         let reference = swapping ? character : frame
         let draft = GenerationDraft(prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -120,15 +76,11 @@ final class MediaLibrary: ObservableObject {
                 let defaults = UserDefaults.standard
                 let key = defaults.string(forKey: slot).flatMap(UUID.init(uuidString:)) ?? UUID()
                 defaults.set(key.uuidString, forKey: slot)
-                let job = try await api.generate(kind, draft: draft, key: key, confirmedCents: confirmed)
+                let job = try await api.generate(kind, draft: draft, key: key)
                 defaults.removeObject(forKey: slot)
                 update(job)
                 selected = job.id
             } catch { self.error = error.localizedDescription }
-            if kind == .video {
-                do { budget = try await api.videoBudget() }
-                catch { budget = nil; self.error = error.localizedDescription }
-            }
         }
     }
 
@@ -137,9 +89,6 @@ final class MediaLibrary: ObservableObject {
     }
     func valid(_ kind: Workspace) -> Bool {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if kind == .video {
-            guard let budget, let estimate, estimate <= budget.remaining else { return false }
-        }
         if kind == .video && quality == "turbo" && !turboEnabled { return false }
         if kind == .video && swap && (sourceVideo == nil || character == nil) { return false }
         return !text.isEmpty && text.unicodeScalars.count <= 4000 && (kind == .video ? videoEnabled : validSeed)
@@ -362,23 +311,6 @@ struct GenerationView: View {
                     }
                 }
                 Text(library.swap ? "Character Swap V1.5 · New audio" : "24 fps · Stereo MP4").font(.caption).foregroundStyle(.secondary)
-                if let budget = library.budget, let estimate = library.estimate {
-                    Divider()
-                    HStack {
-                        Text("Estimated cost").font(.headline)
-                        Spacer()
-                        Text(dollars(estimate)).monospacedDigit().bold()
-                    }
-                    HStack {
-                        Text(dollars(budget.remaining) + " of " + dollars(budget.limitCents) + " left")
-                        Spacer()
-                        Button("Edit limit") { library.editBudget(api) }.disabled(library.submitting)
-                    }
-                    Text("Video estimates only. Modal charges may vary.").font(.caption).foregroundStyle(.secondary)
-                    if estimate > budget.remaining {
-                        Text("This estimate exceeds your video budget.").foregroundStyle(Color.studioWarning)
-                    }
-                }
                 if !library.videoEnabled && !library.loading { Text("Enable video with QWEN_API_ENABLE_VIDEO=1 and restart Studio.").font(.caption) }
             }
             Button(library.submitting ? "Submitting…" : "Generate \(kind.rawValue.lowercased())") {

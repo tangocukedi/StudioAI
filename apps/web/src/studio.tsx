@@ -213,14 +213,11 @@ function GenerationWorkspace({ kind, hidden }: { kind: MediaKind; hidden: boolea
     getNextPageParam: (lastPage, _, offset) => lastPage.length === PAGE_SIZE ? offset + PAGE_SIZE : undefined,
   });
   const submitted = useMutation({
-    mutationFn: async ({ input, confirmed }: { input: Draft | VideoDraft; confirmed?: number }) => {
+    mutationFn: async (input: Draft | VideoDraft) => {
       const ticket = await submissionTicket(input);
-      const result = await submitJob(input, ticket.id, confirmed);
+      const result = await submitJob(input, ticket.id);
       ticket.acknowledge();
       return result;
-    },
-    onSettled: () => {
-      if (video) void queryClient.invalidateQueries({ queryKey: ["video-budget"] });
     },
     onSuccess: (job) => {
       select(job.id);
@@ -253,7 +250,7 @@ function GenerationWorkspace({ kind, hidden }: { kind: MediaKind; hidden: boolea
     event.preventDefault();
     const prompt = draft.prompt.trim();
     if (!prompt || !seedIsValid || submitted.isPending) return;
-    submitted.mutate({ input: { prompt, seed: draft.seed ? BigInt(draft.seed).toString() : "" } });
+    submitted.mutate({ prompt, seed: draft.seed ? BigInt(draft.seed).toString() : "" });
   }
 
   function reuse(job: Job) {
@@ -275,7 +272,7 @@ function GenerationWorkspace({ kind, hidden }: { kind: MediaKind; hidden: boolea
       <div id={video ? "video-workspace" : "create-workspace"} hidden={hidden}>
         <div className="workspace">
           {video ? <VideoForm quality={quality} setQuality={setQuality} numFrames={numFrames} setNumFrames={setNumFrames} promptRef={promptRef} prompt={draft.prompt} setPrompt={(prompt) => setDraft({ ...draft, prompt })}
-            submit={(input, confirmed) => submitted.mutate({ input, confirmed })} pending={submitted.isPending} error={submitted.error?.message} />
+            submit={(input) => submitted.mutate(input)} pending={submitted.isPending} error={submitted.error?.message} />
             : <form className="control-panel" onSubmit={generate}>
             <h2 className="control-heading">Create an image</h2>
             <div className="prompt-field">

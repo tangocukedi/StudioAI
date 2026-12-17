@@ -93,28 +93,11 @@ export async function videoConfig(signal: AbortSignal) {
   throw new ApiError("The API returned an invalid video configuration.");
 }
 
-export interface VideoBudget {
-  limitCents: number;
-  spentCents: number;
-  confirmCents: number;
-  estimates: Record<VideoQuality, Record<string, number>>;
-}
-
-export async function videoBudget(signal: AbortSignal): Promise<VideoBudget> {
-  const response = await request("/api/videos/budget", { signal });
-  return response.json();
-}
-
-export async function saveVideoLimit(cents: number) {
-  await request("/api/videos/budget?limitCents=" + cents, { method: "PUT" });
-}
-
-export async function submitJob(draft: Draft | VideoDraft, key: string, confirmedCents?: number): Promise<Job> {
+export async function submitJob(draft: Draft | VideoDraft, key: string): Promise<Job> {
   const video = "imageBase64" in draft;
   const response = await request(video ? "/api/videos" : "/api/jobs", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": key,
-      ...(confirmedCents === undefined ? {} : { "X-Confirmed-Video-Cents": String(confirmedCents) }) },
+    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify(video ? draft : { prompt: draft.prompt, seed: draft.seed || null }),
   });
   return readJob(await response.json());

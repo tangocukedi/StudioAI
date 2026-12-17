@@ -23,9 +23,7 @@ const job: Job = {
 const link = "https://example.r2.cloudflarestorage.com/bucket/image.png?X-Amz-Signature=fixture";
 
 function mount(mock: (path: string, init?: RequestInit) => Response) {
-  const fetchMock = vi.fn(async (path: string, init?: RequestInit) => path === "/api/videos/config" ? Response.json({ enabled: true })
-    : path === "/api/videos/budget" ? Response.json({ limitCents: 1200, spentCents: 0, confirmCents: 150,
-      estimates: { standard: { 124: 250, 345: 696 }, draft: { 345: 418 }, turbo: {} } }) : mock(path, init));
+  const fetchMock = vi.fn(async (path: string, init?: RequestInit) => path === "/api/videos/config" ? Response.json({ enabled: true }) : mock(path, init));
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("crypto", webcrypto);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
@@ -42,7 +40,6 @@ afterEach(() => {
 
 describe("generation studio", () => {
   it.each([false, true])("switches to Video and generates a playable MP4 (starting frame: %s)", async (withFrame) => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
     let queued = false;
     const pending = { ...job, status: "PENDING", objectKey: null };
     const fetchMock = mount((path, init) => {
@@ -68,16 +65,12 @@ describe("generation studio", () => {
       fireEvent.change(screen.getByLabelText("Quality"), { target: { value: "draft" } });
     }
     fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
-    expect(confirm).toHaveBeenCalledOnce();
-    expect(queued).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Generate video" }));
     const player = await screen.findByLabelText(job.prompt);
     expect(player.tagName).toBe("VIDEO");
     expect(player.getAttribute("src")).toBe(link);
     expect(player.hasAttribute("controls")).toBe(true);
     const post = fetchMock.mock.calls.find(([path]) => path === "/api/videos")?.[1];
     expect(JSON.parse(String(post?.body))).toEqual({ prompt: job.prompt, imageBase64: withFrame ? "Zml4dHVyZQ==" : null, ...(withFrame ? { numFrames: 345, quality: "draft" } : {}) });
-    expect(new Headers(post?.headers).get("X-Confirmed-Video-Cents")).toBe(withFrame ? "418" : "250");
     expect(new Headers(post?.headers).get("Idempotency-Key")).toBeTruthy();
   });
 

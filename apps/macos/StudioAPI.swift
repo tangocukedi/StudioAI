@@ -69,7 +69,7 @@ struct StudioAPI: Sendable {
     private let session = URLSession(configuration: .ephemeral)
 
     private func request(_ path: String, method: String = "GET", body: Data? = nil,
-                         key: UUID? = nil, confirmedCents: Int? = nil, query: [URLQueryItem] = []) async throws -> Data {
+                         key: UUID? = nil, query: [URLQueryItem] = []) async throws -> Data {
         var parts = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)
         parts?.queryItems = query.isEmpty ? nil : query
         guard let url = parts?.url else { throw StudioError("Invalid API address.") }
@@ -77,9 +77,6 @@ struct StudioAPI: Sendable {
         request.httpMethod = method
         request.httpBody = body
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        if let confirmedCents {
-            request.setValue(String(confirmedCents), forHTTPHeaderField: "X-Confirmed-Video-Cents")
-        }
         if let key { request.setValue(key.uuidString, forHTTPHeaderField: "Idempotency-Key") }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw StudioError("Invalid API response.") }
@@ -100,9 +97,9 @@ struct StudioAPI: Sendable {
     func reply(_ ticket: String) async throws -> ChatReply {
         try await JSONDecoder().decode(ChatReply.self, from: request("api/chat/\(ticket)"))
     }
-    func generate(_ kind: Workspace, draft: GenerationDraft, key: UUID, confirmedCents: Int? = nil) async throws -> Job {
+    func generate(_ kind: Workspace, draft: GenerationDraft, key: UUID) async throws -> Job {
         let data = try await request(kind == .video ? "api/videos" : "api/jobs", method: "POST",
-                                     body: JSONEncoder().encode(draft), key: key, confirmedCents: confirmedCents)
+                                     body: JSONEncoder().encode(draft), key: key)
         return try JSONDecoder().decode(Job.self, from: data)
     }
     func history(_ kind: Workspace, offset: Int) async throws -> [Job] {
@@ -115,21 +112,6 @@ struct StudioAPI: Sendable {
     func status(_ job: Job) async throws -> Job {
         try await JSONDecoder().decode(Job.self, from: request(job.path))
     }
-    struct VideoBudget: Decodable {
-        let limitCents, spentCents, confirmCents: Int
-        let estimates: [String: [String: Int]]
-        var remaining: Int { max(0, limitCents - spentCents) }
-    }
-
-    func videoBudget() async throws -> VideoBudget {
-        try await JSONDecoder().decode(VideoBudget.self, from: request("api/videos/budget"))
-    }
-
-    func saveBudget(_ cents: Int) async throws {
-        _ = try await request("api/videos/budget", method: "PUT",
-                              query: [URLQueryItem(name: "limitCents", value: String(cents))])
-    }
-
     struct VideoConfig: Decodable {
         let enabled: Bool
         let turbo: Bool?

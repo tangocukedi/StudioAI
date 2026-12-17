@@ -18,7 +18,6 @@ from apps.api.schemas import (
     MediaCompletion,
     VideoRequest,
 )
-from apps.api.video_budget import ESTIMATES
 from inference.r2 import image_key, video_key
 from inference.smoke import CFG, HEIGHT, STEPS, WIDTH
 from inference.video_model import DEFAULT_FRAMES
@@ -70,7 +69,6 @@ class JobService:
         self,
         request: GenerationRequest | VideoRequest,
         key: str,
-        confirmed_cents: int | None = None,
     ) -> Job:
         job_id = uuid4()
         now = utc_now()
@@ -102,9 +100,6 @@ class JobService:
                 id=str(job_id),
                 idempotency_key=key,
                 request_hash=fingerprint,
-                estimate_cents=ESTIMATES[request.quality][str(frames)]
-                if isinstance(request, VideoRequest)
-                else None,
                 num_frames=frames,
                 quality=request.quality if isinstance(request, VideoRequest) else None,
                 swap_strength=request.swapStrength if isinstance(request, VideoRequest) else None,
@@ -117,7 +112,6 @@ class JobService:
                 next_check_at=after(300),
             ),
             self.active_limit,
-            confirmed_cents,
         )
         if job is None:
             raise QueueFull()
@@ -146,7 +140,7 @@ class JobService:
         except Rejected:
             self.jobs.acknowledge(
                 job.id,
-                {"status": "FAILED", "error": "Modal rejected submission.", "estimate_cents": None},
+                {"status": "FAILED", "error": "Modal rejected submission."},
             )
         except Uncertain:
             logger.warning("modal_submission_unconfirmed job_id=%s", job.id)

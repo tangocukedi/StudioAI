@@ -101,6 +101,6 @@ The video worker now defaults to H200. The Mac and browser clients expose Standa
 INT8 weight-only loading via TorchAO is documented for the H3 transformer and text encoder. The Ref2VA partition and combined LoRAs need separate validation. Lower weight memory alone does not lower the host memory reservation. Keep BF16 until measured peak usage and quality justify a change. [Diffusers H3 memory guide](https://github.com/huggingface/diffusers/blob/v0.43.0/docs/source/en/api/pipelines/minimax_h3.md#memory)
 
 
-### 2026-12-17 — Video cost controls
+### 2026-12-17 — Video acceleration and billing
 
-Both pinned LightX2V adapters passed checksum verification in the video cache. The H200 worker was deployed and Turbo enabled locally for generation and Character Swap. Studio shows estimates, requires confirmation for expensive jobs and reserves the estimated amount against an editable cumulative limit. Local tests cover concurrent submissions, replay, rejection, ambiguous outcomes and history deletion. Turbo GPU compatibility, quality and actual charges still need a separately approved run.
+Both pinned LightX2V adapters passed checksum verification in the video cache. The H200 worker was deployed and Turbo enabled locally for generation and Character Swap. Removed local spending limits and estimate tracking because canceled jobs could count as full generations. Migration 0007 removes the old limit and estimates while retaining job history. Check Modal usage between approved GPU tests. Turbo GPU compatibility, quality and actual charges still need a separately approved run.

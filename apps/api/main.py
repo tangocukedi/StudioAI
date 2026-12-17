@@ -32,7 +32,6 @@ from apps.api.schemas import (
     VideoLink,
     VideoRequest,
 )
-from apps.api.video_budget import CONFIRM_CENTS, ESTIMATES, BudgetExceeded, ConfirmationRequired
 from inference.r2 import URL_TTL_SECONDS
 
 IdempotencyKey = Annotated[
@@ -72,7 +71,7 @@ def create_app(
                 lambda: (
                     inspect(engine).has_table(Job.__tablename__)
                     and any(
-                        col["name"] == "estimate_cents"
+                        col["name"] == "quality"
                         for col in inspect(engine).get_columns(Job.__tablename__)
                     )
                 )
@@ -163,19 +162,7 @@ def create_app(
             raise HTTPException(503, "Turbo adapters are not enabled.")
         selected_service = video_service if video else service
         try:
-            confirmed = request.headers.get("X-Confirmed-Video-Cents", "")
-            amount = (
-                int(confirmed)
-                if confirmed.isascii() and confirmed.isdigit() and len(confirmed) <= 8
-                else None
-            )
-            job = selected_service.submit(payload, key, amount)
-        except BudgetExceeded:
-            raise HTTPException(
-                409, "Video budget exceeded. Refresh the estimate or edit the limit."
-            ) from None
-        except ConfirmationRequired:
-            raise HTTPException(409, "Review and confirm the current video estimate.") from None
+            job = selected_service.submit(payload, key)
         except InvalidImage as error:
             raise HTTPException(422, str(error)) from None
         except DuplicateKey:
@@ -196,25 +183,6 @@ def create_app(
     @app.get("/api/videos/config")
     def video_config() -> dict[str, bool]:
         return {"enabled": video_enabled, "turbo": turbo_enabled}
-
-    @app.get("/api/videos/budget")
-    def read_budget(response: Response) -> dict[str, object]:
-        response.headers["Cache-Control"] = "no-store"
-        limit, spent = jobs.video_budget()
-        return {
-            "limitCents": limit,
-            "spentCents": spent,
-            "confirmCents": CONFIRM_CENTS,
-            "estimates": ESTIMATES,
-        }
-
-    @app.put("/api/videos/budget")
-    def update_budget(
-        request: Request, limitCents: Annotated[int, Query(ge=0, le=999999)]
-    ) -> dict[str, int]:
-        check_origin(request)
-        limit, spent = jobs.video_budget(limitCents)
-        return {"limitCents": limit, "spentCents": spent}
 
     @app.post("/api/videos", status_code=202, max_body_size=40 * 1024 * 1024)
     def submit_video(
