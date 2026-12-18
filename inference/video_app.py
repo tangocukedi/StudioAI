@@ -173,9 +173,10 @@ class VideoInference:
             else:
                 self.pipe.transformer_ref.set_adapters("swap", weights=strength)
             prompt = (
-                "Replace the specified character in <Video 1> with the character in <Picture 1>. "
-                "Keep the reference appearance and clothing. Follow the original movement and "
-                "expressions. Preserve the environment and other characters. " + prompt
+                "Replace the selected person in <Video 1> with the character in <Picture 1>. "
+                "Keep the reference character's face, hair and clothing. "
+                "Follow the source performance's pose, gaze, expression and movement. "
+                "Preserve the scene and the other people. " + prompt
             )
         elif source is not None:
             raise ValueError("Video references require Character Swap.")
