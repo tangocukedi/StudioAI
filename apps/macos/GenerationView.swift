@@ -194,7 +194,7 @@ private struct MediaPreview: View {
                     self.playback = nil
                     failed = true
                 }
-            } else { ProgressView().controlSize(.small) }
+            } else { StudioProgress() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDisappear { playback?.stop(); playback = nil }
@@ -240,18 +240,36 @@ struct GenerationView: View {
     @ObservedObject var library: MediaLibrary
     @State private var confirmDelete: Job?
     @State private var refresh = 0
+    @State private var query = ""
+
+    private var visibleJobs: [Job] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return library.jobs.filter {
+            (!library.gallery || $0.status == .completed) && (term.isEmpty || $0.prompt.localizedCaseInsensitiveContains(term))
+        }
+    }
 
     private var selected: Job? { library.jobs.first { $0.id == library.selected } }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 24) {
-                        form.frame(width: 270)
-                        preview.frame(minWidth: 330, maxWidth: .infinity)
-                    }
-                    VStack(alignment: .leading, spacing: 20) { form; preview }
+        GeometryReader { geometry in
+            content(width: geometry.size.width)
+        }
+    }
+
+    private func content(width: CGFloat) -> some View {
+        let inset: CGFloat = 24
+        let formWidth: CGFloat = 324
+        let gap: CGFloat = 20
+        let minimumPreviewWidth: CGFloat = 300
+        let sideBySide = width >= 2 * inset + formWidth + gap + minimumPreviewWidth
+        let layout = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: gap))
+                                : AnyLayout(VStackLayout(alignment: .leading, spacing: gap))
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                layout {
+                    form.frame(width: sideBySide ? formWidth : nil)
+                    preview.frame(minWidth: 0, maxWidth: .infinity)
                 }
                 if let error = library.error {
                     HStack {
@@ -259,35 +277,10 @@ struct GenerationView: View {
                         Button("Refresh") { library.error = nil; refresh += 1 }
                     }
                 }
-                Divider()
-                HStack {
-                    Text("\(kind.rawValue) history").font(.headline)
-                    Spacer()
-                    Picker("View", selection: $library.gallery) {
-                        Text("History").tag(false); Text("Gallery").tag(true)
-                    }.pickerStyle(.segmented).frame(width: 155).labelsHidden()
-                }
-                if library.jobs.isEmpty && !library.loading { Text("No \(kind.rawValue.lowercased()) jobs yet.").foregroundStyle(.secondary) }
-                LazyVGrid(columns: library.gallery ? [GridItem(.adaptive(minimum: 150))] : [GridItem(.flexible())]) {
-                    ForEach(library.jobs.filter { !library.gallery || $0.status == .completed }) { job in
-                        Button {
-                            library.selected = job.id
-                        } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                if library.gallery {
-                                    MediaPreview(job: job, kind: kind, api: api, thumbnail: true).frame(height: 100)
-                                }
-                                Text(job.prompt).lineLimit(2)
-                                Text("\(job.status.rawValue.capitalized) · \(job.createdAt.prefix(10))").font(.caption).foregroundStyle(.secondary)
-                            }.padding(9).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(job.id == library.selected ? Color.studioAccent.opacity(0.23) : .studioPanel,
-                                            in: RoundedRectangle(cornerRadius: 8))
-                        }.buttonStyle(.plain)
-                    }
-                }
-                if library.loading { ProgressView().controlSize(.small) }
+                history
+                if library.loading { StudioProgress() }
                 else if library.more { Button("Load older jobs") { Task { await library.load(kind, api, next: true) } } }
-            }.padding(24)
+            }.padding(inset)
         }
         .task(id: refresh) { await library.load(kind, api) }
         .background {
@@ -312,8 +305,64 @@ struct GenerationView: View {
         } message: { _ in Text("This removes the history entry and any stored media.") }
     }
 
+    private var history: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Text("Recent \(kind == .video ? "videos" : "images")")
+                    .font(.system(size: 16, weight: .semibold))
+                Spacer()
+                HistorySearch(query: $query)
+                Picker("View", selection: $library.gallery) {
+                    Image(systemName: "list.bullet").accessibilityLabel("History").tag(false)
+                    Image(systemName: "square.grid.2x2").accessibilityLabel("Gallery").tag(true)
+                }.pickerStyle(.segmented).frame(width: 84).labelsHidden()
+            }
+            if visibleJobs.isEmpty && !library.loading {
+                Text(query.isEmpty ? "No \(library.gallery ? "completed " : "")\(kind.rawValue.lowercased()) jobs yet." : "No matching prompts in loaded jobs.")
+                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 66)
+                    .background(Color.studioInk.opacity(0.03), in: RoundedRectangle(cornerRadius: 12))
+            }
+            LazyVGrid(columns: library.gallery ? [GridItem(.adaptive(minimum: 165), spacing: 12)] : [GridItem(.flexible())], spacing: 9) {
+                ForEach(visibleJobs) { job in
+                    Button { library.selected = job.id } label: {
+                        historyItem(job)
+                    }.buttonStyle(.plain)
+                        .accessibilityAddTraits(job.id == library.selected ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func historyItem(_ job: Job) -> some View {
+        let selected = job.id == library.selected
+        let layout = library.gallery ? AnyLayout(VStackLayout(alignment: .leading, spacing: 9))
+                                     : AnyLayout(HStackLayout(spacing: 13))
+        return layout {
+            if library.gallery {
+                MediaPreview(job: job, kind: kind, api: api, thumbnail: true)
+                    .frame(height: 120).clipShape(RoundedRectangle(cornerRadius: 9))
+            } else {
+                Image(systemName: kind.symbol).foregroundStyle(Color.studioOlive)
+                    .frame(width: 32, height: 32).background(Color.studioSidebar, in: RoundedRectangle(cornerRadius: 8))
+            }
+            Text(job.prompt).lineLimit(library.gallery ? 2 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 7) {
+                Circle().fill(job.status == .failed ? Color.studioWarning : job.status.active ? Color.orange : Color.studioOlive)
+                    .frame(width: 6, height: 6)
+                Text(job.status.rawValue.capitalized)
+                Text(job.createdAt.prefix(10)).foregroundStyle(.secondary)
+            }.font(.system(size: 11)).fixedSize()
+        }
+        .padding(11).background(selected ? Color.studioSidebar : .studioPanel, in: RoundedRectangle(cornerRadius: 13))
+        .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(selected ? Color.studioOlive.opacity(0.38) : .studioBorder) }
+        .contentShape(Rectangle())
+    }
+
     private var form: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 15) {
+            Label(kind == .video ? "Create video" : "Create image", systemImage: "slider.horizontal.3")
+                .font(.system(size: 16, weight: .semibold))
             if kind == .video {
                 Picker("Mode", selection: $library.swap) {
                     Text("Generate").tag(false)
@@ -333,58 +382,100 @@ struct GenerationView: View {
                 Text(kind == .image ? "Prompt" : "Scene description").font(.headline)
             }
             TextEditor(text: $library.prompt).font(.system(size: 15)).scrollContentBackground(.hidden)
-                .padding(8).frame(height: 110).background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 8))
-                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.studioBorder).allowsHitTesting(false) }
+                .padding(9).frame(height: kind == .video ? 110 : 145)
+                .background(Color.studioCanvas, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(alignment: .topLeading) {
+                    if library.prompt.isEmpty {
+                        Text(library.swap ? "The person in the blue shirt…" : "Describe what you want to see…")
+                            .foregroundStyle(.secondary).font(.system(size: 14)).padding(.horizontal, 14).padding(.vertical, 10)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.studioBorder).allowsHitTesting(false) }
                 .accessibilityLabel(kind == .image ? "Image prompt" : "Scene description")
             if library.prompt.unicodeScalars.count > 4000 { Text("Use 4,000 characters or fewer.").foregroundStyle(Color.studioWarning) }
             if kind == .image {
-                Button("Use sample prompt") { library.prompt = "A blue ceramic mug on a wooden table in soft morning light." }
-                TextField("Seed (optional)", text: $library.seed)
+                Button("Use sample prompt") { library.prompt = "A blue ceramic mug on a wooden table in soft morning light." }.buttonStyle(StudioButtonStyle())
+                seedField
                 if !library.validSeed { Text("Use a whole number from 0 through \(Int64.max.description).").foregroundStyle(Color.studioWarning) }
                 Text("768 × 1152 · 35 steps · CFG 5.0").font(.caption).foregroundStyle(.secondary)
             } else {
                 if !library.swap {
                     AttachmentPicker(label: "Starting frame", attachment: $library.frame, error: $library.error)
                 }
-                Picker("Quality", selection: $library.quality) {
-                    Text("Standard · 49 steps").tag("standard")
-                    Text("Draft · 20 steps").tag("draft")
-                    Text("Turbo · 8 steps").tag("turbo").disabled(!library.turboEnabled)
+                setting("Quality") {
+                    Picker("Quality", selection: $library.quality) {
+                        Text("Standard · 49 steps").tag("standard")
+                        Text("Draft · 20 steps").tag("draft")
+                        Text("Turbo · 8 steps").tag("turbo").disabled(!library.turboEnabled)
+                    }.labelsHidden()
                 }
-                Picker("Resolution", selection: $library.resolution) {
-                    Text("Automatic").tag("auto")
-                    Text("480p").tag("480p")
-                    Text("540p").tag("540p")
-                    Text("720p").tag("720p")
-                    Text("Native · 768p").tag("native")
-                }.disabled(!library.resolutionEnabled)
+                setting("Resolution") {
+                    Picker("Resolution", selection: $library.resolution) {
+                        Text("Automatic").tag("auto")
+                        Text("480p").tag("480p")
+                        Text("540p").tag("540p")
+                        Text("720p").tag("720p")
+                        Text("Native · 768p").tag("native")
+                    }.disabled(!library.resolutionEnabled).labelsHidden()
+                }
                 if !library.resolutionEnabled {
-                    Text("Custom sizes require the updated video worker.").font(.caption).foregroundStyle(.secondary)
+                    Text("Custom sizes require the updated video worker.").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
-                Picker("Duration", selection: $library.numFrames) {
-                    ForEach([124, 192, 243, 294, 345], id: \.self) { frames in
-                        Text("\((Double(frames) / 24).formatted(.number.rounded(rule: .toNearestOrAwayFromZero).precision(.fractionLength(0...1)))) seconds").tag(frames)
-                    }
+                setting("Duration") {
+                    Picker("Duration", selection: $library.numFrames) {
+                        ForEach([124, 192, 243, 294, 345], id: \.self) { frames in
+                            Text("\((Double(frames) / 24).formatted(.number.rounded(rule: .toNearestOrAwayFromZero).precision(.fractionLength(0...1)))) seconds").tag(frames)
+                        }
+                    }.labelsHidden()
                 }
-                TextField("Seed (optional)", text: $library.seed)
+                seedField
                 if !library.validSeed { Text("Use a whole number from 0 through \(Int64.max.description).").foregroundStyle(Color.studioWarning) }
                 Text(library.swap ? "Character Swap V1.5 · New audio" : "24 fps · Stereo MP4").font(.caption).foregroundStyle(.secondary)
                 if !library.videoEnabled && !library.loading { Text("Enable video with QWEN_API_ENABLE_VIDEO=1 and restart Studio.").font(.caption) }
             }
-            Button(library.submitting ? "Submitting…" : "Generate \(kind.rawValue.lowercased())") {
-                library.generate(kind, api)
-            }.controlSize(.large).buttonStyle(.borderedProminent).disabled(library.submitting || !library.valid(kind))
+            Button { library.generate(kind, api) } label: {
+                Label(library.submitting ? "Submitting…" : "Generate \(kind.rawValue.lowercased())", systemImage: "sparkles")
+                    .frame(maxWidth: .infinity)
+            }.buttonStyle(StudioButtonStyle(primary: true)).disabled(library.submitting || !library.valid(kind))
+        }.padding(19).studioSurface()
+    }
+
+    private func setting<Content: View>(_ label: String, @ViewBuilder field: () -> Content) -> some View {
+        HStack(spacing: 8) {
+            Text(label).frame(width: 76, alignment: .leading)
+            field().frame(maxWidth: .infinity)
+        }
+    }
+
+    private var seedField: some View {
+        setting("Seed") {
+            TextField("Random", text: $library.seed)
+                .textFieldStyle(.roundedBorder).accessibilityLabel("Optional seed")
         }
     }
 
     private var preview: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Preview").font(.headline)
+            Text("Preview").font(.system(size: 16, weight: .semibold))
             if let job = selected {
                 if job.status == .completed {
-                    MediaPreview(job: job, kind: kind, api: api).id(job.id).frame(height: 245)
+                    MediaPreview(job: job, kind: kind, api: api).id(job.id).frame(height: 325).background(Color.studioCanvas, in: RoundedRectangle(cornerRadius: 12))
                 } else {
-                    Text(job.error ?? job.status.rawValue.capitalized).frame(maxWidth: .infinity, minHeight: 120)
+                    VStack(spacing: 12) {
+                        if job.status == .failed {
+                            Image(systemName: "exclamationmark.circle").font(.title).foregroundStyle(Color.studioWarning)
+                            Text("Generation failed").font(.headline)
+                        } else {
+                            StudioProgress()
+                            Text(job.status == .unknown ? "Checking job status…" : "Generating \(kind.rawValue.lowercased())…")
+                                .font(.headline)
+                        }
+                        if let message = job.error {
+                            Text(message).multilineTextAlignment(.center).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    }.padding(20).frame(maxWidth: .infinity, minHeight: 325)
+                        .background(Color.studioCanvas, in: RoundedRectangle(cornerRadius: 12))
                 }
                 if let quality = job.quality { Text([quality.capitalized, job.resolution].compactMap { $0 }.joined(separator: " · ")).font(.caption) }
                 if job.swapStrength != nil { Text("Character Swap V1.5").font(.caption) }
@@ -417,16 +508,28 @@ struct GenerationView: View {
                 ViewThatFits {
                     HStack { actions(job) }
                     VStack(alignment: .leading) { actions(job) }
-                }
+                }.controlSize(.large)
             } else if kind == .image, let path = Bundle.main.path(forResource: "baseline-sample", ofType: "png"),
                       let sample = NSImage(contentsOfFile: path) {
-                Image(nsImage: sample).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 300)
+                Image(nsImage: sample).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 325)
                 Text("Sample image").font(.caption).foregroundStyle(.secondary)
             } else { VStack(spacing: 12) {
-                Image(systemName: "film").font(.system(size: 32, weight: .light))
+                Image(systemName: "play.rectangle").font(.system(size: 32, weight: .light))
+                    .foregroundStyle(Color.studioOlive).frame(width: 74, height: 74)
+                    .background(Color.studioSidebar, in: Circle())
                 Text("Your video will appear here.")
-            }.foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 230) }
-        }.padding(14).background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 12))
+            }.foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 440)
+                .background {
+                    Canvas { context, size in
+                        for x in stride(from: 12.0, to: size.width, by: 18) {
+                            for y in stride(from: 12.0, to: size.height, by: 18) {
+                                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1.5, height: 1.5)),
+                                             with: .color(.studioBorder))
+                            }
+                        }
+                    }.background(Color.studioCanvas).clipShape(RoundedRectangle(cornerRadius: 12))
+                } }
+        }.padding(19).studioSurface()
     }
 
     @ViewBuilder private func actions(_ job: Job) -> some View {

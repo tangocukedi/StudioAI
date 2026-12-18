@@ -1,0 +1,24 @@
+{
+  "configurations": [
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder}/apps/macos",
+      "name": "Debug Studio (apps/macos)",
+      "target": "Studio",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug Studio (apps/macos)"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder}/apps/macos",
+      "name": "Release Studio (apps/macos)",
+      "target": "Studio",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release Studio (apps/macos)"
+    }
+  ]
+}

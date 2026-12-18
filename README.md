@@ -66,7 +66,7 @@ uv run --locked --env-file .env.r2 python -m inference.r2_smoke JOB_ID --output 
 
 ## Run Studio as a macOS app
 
-From the repo root, build **Studio.app** with the Swift 6 toolchain from Xcode or its Command Line Tools and `uv`. The macOS build does not require Node or pnpm. Keep your existing `.env.r2` and Modal credentials in place.
+From the repo root, build **Studio.app** with the Swift 6 toolchain from Xcode or its Command Line Tools and `uv`. Swift Package Manager fetches the pinned SwiftUIX dependency on the first build. The macOS build does not require Node or pnpm. Keep your existing `.env.r2` and Modal credentials in place.
 
 ```sh
 bash apps/macos/build.sh
@@ -76,6 +76,8 @@ open artifacts/macos/Studio.app
 After the build, double-click `artifacts/macos/Studio.app` in Finder. The app opens its own window, starts FastAPI automatically, and enables **Image** and **Chat**. Video generation reads its own enable flag from the local environment. Quit Studio to shut down the local backend. Downloads open a native save panel with Downloads selected initially.
 
 The build is for this Mac and uses your local checkout, Python environment, and `.env.r2`. It opens the same SQLite database as the browser workflow. Rebuild after changing the Swift client or moving the checkout. Model inference still runs on Modal.
+
+Use ⌘1, ⌘2 and ⌘3 to select Chat, Image and Video. Toggle the sidebar with ⌃⌘S in wider windows. Chat starters fill the composer for editing. Send with ⌘Return. Image and Video search filters loaded prompts locally. Load older jobs to include them in the results.
 
 ### Finding your way around the Swift client
 

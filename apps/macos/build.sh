@@ -17,9 +17,13 @@ cp apps/macos/Info.plist "$bundle/Contents/Info.plist"
 plutil -insert StudioProjectDirectory -string "$project" "$bundle/Contents/Info.plist"
 plutil -insert StudioUVPath -string "$uv_path" "$bundle/Contents/Info.plist"
 cp apps/web/public/baseline-sample.png "$bundle/Contents/Resources/"
-xcrun --sdk macosx swiftc -swift-version 6 -O -module-cache-path "$staging/module-cache" \
-    -target "$(uname -m)-apple-macos13.0" apps/macos/*.swift \
-    -o "$bundle/Contents/MacOS/Studio"
+build=(swift build --package-path apps/macos --configuration release --force-resolved-versions)
+"${build[@]}"
+bin="$("${build[@]}" --show-bin-path)"
+cp "$bin/Studio" "$bundle/Contents/MacOS/"
+swiftuix="apps/macos/.build/checkouts/SwiftUIX"
+cp "$swiftuix/LICENSE" "$bundle/Contents/Resources/SwiftUIX-LICENSE.txt"
+cp "$swiftuix/Sources/SwiftUIX/PrivacyInfo.xcprivacy" "$bundle/Contents/Resources/"
 codesign --force --sign - "$bundle"
 mkdir -p "$output/Studio.app"
 rsync -a --delete "$bundle/" "$output/Studio.app/"

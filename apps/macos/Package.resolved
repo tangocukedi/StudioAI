@@ -1,0 +1,15 @@
+{
+  "originHash" : "12e1bb6a088b4a895e2aa8c490e205e90a2442aa88c7a1172c815c4aa2e6720d",
+  "pins" : [
+    {
+      "identity" : "swiftuix",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/SwiftUIX/SwiftUIX.git",
+      "state" : {
+        "revision" : "3a99044b7045fb5907a7df18c7fe323e5656c6ab",
+        "version" : "0.3.2"
+      }
+    }
+  ],
+  "version" : 3
+}

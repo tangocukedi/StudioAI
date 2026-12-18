@@ -120,3 +120,8 @@ For the next approved comparison, use the same synthetic source clip, reference,
 ### Mac video preview stability
 
 Reproduced a playback stall using a synthetic H.264 MP4 with silent AAC audio. Core Audio reported default-output startup failures and the main thread blocked inside AVPlayer. The inline player now starts with a video-only composition and offers opt-in built-in audio. The local check in `apps/macos/tests/VideoPlaybackCheck.swift` exercises playback, sound switching when available, seeking, cleanup and invalid input. No cloud generation is required.
+
+
+### SwiftUIX workspace refresh
+
+The native Mac app uses SwiftUIX for hover feedback, search and activity indicators. Chat has editable prompt starters and reply copying. Image and Video share a responsive settings panel, a larger preview and prompt search across loaded jobs. The build script now uses Swift Package Manager and the committed dependency lockfile. API, inference and storage contracts are unchanged.
